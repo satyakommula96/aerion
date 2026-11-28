@@ -320,6 +320,9 @@ type App struct {
 	// same change doesn't trigger a re-sync (only other clients' changes do).
 	ownFlagMu       goSync.Mutex
 	ownFlagChangeAt map[string]time.Time // accountID -> last own flag STORE time
+
+	// Messages waiting out the undo-send delay (app/undosend.go)
+	sendQueue sendQueue
 	ownExpungeAt    map[string]time.Time // accountID -> last own move/delete IMAP op time
 
 	// Draft IMAP sync goroutine tracking — cancel in-flight syncDraftToIMAP
@@ -1003,6 +1006,10 @@ func (a *App) InitiateShutdown() {
 // Shutdown is called when the app is closing
 func (a *App) Shutdown(ctx context.Context) {
 	log := logging.WithComponent("app")
+
+	// Send anything still in the undo-send window before tearing down, so
+	// quitting never drops a message the user already sent.
+	a.flushQueuedSends(60 * time.Second)
 
 	// Broadcast shutdown to all composer windows
 	if a.ipcServer != nil {

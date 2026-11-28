@@ -118,6 +118,8 @@ export function CancelFolderSync(arg1:string,arg2:string):Promise<void>;
 
 export function CancelOAuthFlow():Promise<void>;
 
+export function CancelQueuedSend(arg1:string):Promise<app.QueuedSendResult>;
+
 export function CheckRecipientCerts(arg1:Array<string>):Promise<Record<string, boolean>>;
 
 export function CheckRecipientPGPKeys(arg1:Array<string>):Promise<Record<string, boolean>>;
@@ -388,6 +390,8 @@ export function GetUIState():Promise<appstate.UIState>;
 
 export function GetUndoDescription():Promise<string>;
 
+export function GetUndoSendSeconds():Promise<number>;
+
 export function GetUnifiedInboxConversations(arg1:number,arg2:number,arg3:string,arg4:string):Promise<Array<message.Conversation>>;
 
 export function GetUnifiedInboxCount(arg1:string):Promise<number>;
@@ -513,6 +517,8 @@ export function PrepareReply(arg1:string,arg2:string):Promise<smtp.ComposeMessag
 export function ProcessPGPMessage(arg1:string):Promise<app.PGPViewResult>;
 
 export function ProcessSMIMEMessage(arg1:string):Promise<app.SMIMEViewResult>;
+
+export function QueueSend(arg1:string,arg2:smtp.ComposeMessage,arg3:string):Promise<string>;
 
 export function QuitApp():Promise<void>;
 
@@ -653,6 +659,8 @@ export function SetStartHidden(arg1:boolean):Promise<void>;
 export function SetTermsAccepted(arg1:boolean):Promise<void>;
 
 export function SetThemeMode(arg1:string):Promise<void>;
+
+export function SetUndoSendSeconds(arg1:number):Promise<void>;
 
 export function ShowWindow():Promise<void>;
 

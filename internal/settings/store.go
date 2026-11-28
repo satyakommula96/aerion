@@ -41,6 +41,7 @@ const (
 	KeyAlwaysShowMessageCheckbox  = "always_show_message_checkbox"   // reserve a fixed checkbox column instead of the hover/swipe slide-reveal (default off)
 	KeyShowViewerCircles          = "show_viewer_circles"
 	KeyChatView                   = "chat_view"               // show conversations as chat bubbles (default off)
+	KeyUndoSendSeconds            = "undo_send_seconds"       // delay before sending, during which Send can be undone (default 0 = off)
 	KeyLastSeenVersion            = "last_seen_version"       // for "What's new in this version" launch dialog
 	KeyOAuthWarningDisabled       = "oauth_warning_disabled"  // user toggled "Don't show again" on the missing-OAuth-creds launch warning
 	KeySpellcheckEnabled          = "spellcheck_enabled"      // composer spellcheck master toggle (defaults on)
@@ -505,6 +506,37 @@ func (s *Store) SetChatView(enabled bool) error {
 		v = "true"
 	}
 	return s.Set(KeyChatView, v)
+}
+
+// UndoSendDelays are the allowed undo-send delays in seconds (0 = off).
+var UndoSendDelays = []int{0, 5, 10, 20, 30}
+
+// GetUndoSendSeconds returns the undo-send delay in seconds. Default: 0 (off).
+func (s *Store) GetUndoSendSeconds() (int, error) {
+	value, err := s.Get(KeyUndoSendSeconds)
+	if err != nil || value == "" {
+		return 0, err
+	}
+	n, err := strconv.Atoi(value)
+	if err != nil {
+		return 0, nil
+	}
+	for _, d := range UndoSendDelays {
+		if n == d {
+			return n, nil
+		}
+	}
+	return 0, nil
+}
+
+// SetUndoSendSeconds sets the undo-send delay; it must be one of UndoSendDelays.
+func (s *Store) SetUndoSendSeconds(seconds int) error {
+	for _, d := range UndoSendDelays {
+		if seconds == d {
+			return s.Set(KeyUndoSendSeconds, strconv.Itoa(seconds))
+		}
+	}
+	return fmt.Errorf("invalid undo-send delay: %d", seconds)
 }
 
 // GetMessageListSortOrder returns the current message list sort order

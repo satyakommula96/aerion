@@ -198,6 +198,10 @@ export function CancelOAuthFlow() {
   return window['go']['app']['App']['CancelOAuthFlow']();
 }
 
+export function CancelQueuedSend(arg1) {
+  return window['go']['app']['App']['CancelQueuedSend'](arg1);
+}
+
 export function CheckRecipientCerts(arg1) {
   return window['go']['app']['App']['CheckRecipientCerts'](arg1);
 }
@@ -738,6 +742,10 @@ export function GetUndoDescription() {
   return window['go']['app']['App']['GetUndoDescription']();
 }
 
+export function GetUndoSendSeconds() {
+  return window['go']['app']['App']['GetUndoSendSeconds']();
+}
+
 export function GetUnifiedInboxConversations(arg1, arg2, arg3, arg4) {
   return window['go']['app']['App']['GetUnifiedInboxConversations'](arg1, arg2, arg3, arg4);
 }
@@ -988,6 +996,10 @@ export function ProcessPGPMessage(arg1) {
 
 export function ProcessSMIMEMessage(arg1) {
   return window['go']['app']['App']['ProcessSMIMEMessage'](arg1);
+}
+
+export function QueueSend(arg1, arg2, arg3) {
+  return window['go']['app']['App']['QueueSend'](arg1, arg2, arg3);
 }
 
 export function QuitApp() {
@@ -1268,6 +1280,10 @@ export function SetTermsAccepted(arg1) {
 
 export function SetThemeMode(arg1) {
   return window['go']['app']['App']['SetThemeMode'](arg1);
+}
+
+export function SetUndoSendSeconds(arg1) {
+  return window['go']['app']['App']['SetUndoSendSeconds'](arg1);
 }
 
 export function ShowWindow() {

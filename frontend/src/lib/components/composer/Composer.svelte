@@ -87,9 +87,12 @@
     imagesLoaded?: boolean
     /** Text typed elsewhere (the chat view's quick-reply bar) to start the reply with. */
     prefillText?: string
+    /** Main window only: hand the message to the undo-send queue instead of
+     *  sending it here. The queue owns the draft (deleted once actually sent). */
+    onQueueSend?: (accountId: string, message: smtp.ComposeMessage, draftId: string) => Promise<void>
   }
 
-  let { accountId, initialMessage = null, draftId = null, messageId = null, onClose, onSent, api: propApi, isDetached = false, closeRequested = false, onCloseHandled, onTitleChange, imagesLoaded = false, prefillText = '' }: Props = $props()
+  let { accountId, initialMessage = null, draftId = null, messageId = null, onClose, onSent, api: propApi, isDetached = false, closeRequested = false, onCloseHandled, onTitleChange, imagesLoaded = false, prefillText = '', onQueueSend }: Props = $props()
 
   // Get API from context, props, or create default main window API
   const contextApi = getContext<ComposerApi | undefined>(COMPOSER_API_KEY)
@@ -1279,6 +1282,16 @@
 
     try {
       const message = buildMessage()
+
+      if (onQueueSend) {
+        // Undo send: the queue sends after the delay (or at once when off),
+        // deletes the draft after the real send, and shows the outcome.
+        await onQueueSend(activeAccountId, message, currentDraftId || '')
+        onSent?.()
+        onClose?.()
+        return
+      }
+
       await api.sendMessage(activeAccountId, message)
 
       // Delete the draft on successful send (fire-and-forget - don't block UI)

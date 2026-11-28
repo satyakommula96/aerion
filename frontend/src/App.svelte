@@ -44,7 +44,7 @@
   import { dispatchExtensionShortcut } from '$lib/stores/extensionShortcuts.svelte'
   import { initLayout, getLayoutMode, getResponsiveView, showViewer, hideViewer, showSidebar, hideSidebar, isResponsive } from '$lib/stores/layout.svelte'
   // @ts-ignore - wailsjs path
-  import { PrepareReply, GetPendingMailto, GetDraft, SetReadWithUndo, SetStarredWithUndo, Archive, MarkAsSpam, MarkAsNotSpam, Undo, GetTermsAccepted, SetTermsAccepted, RefreshWindowConstraints, AcceptCertificate, GetStartHiddenActive, CloseWindow, QuitApp, OpenComposerWindow, GetSystemTheme, NotifyStartupComplete, GetOAuthBuildStatus, GetOAuthWarningDisabled, SetOAuthWarningDisabled, GetLastSeenVersion, SetLastSeenVersion, GetAppInfo } from '../wailsjs/go/app/App.js'
+  import { PrepareReply, GetPendingMailto, GetDraft, QueueSend, CancelQueuedSend, GetUndoSendSeconds, SaveDraft, SetReadWithUndo, SetStarredWithUndo, Archive, MarkAsSpam, MarkAsNotSpam, Undo, GetTermsAccepted, SetTermsAccepted, RefreshWindowConstraints, AcceptCertificate, GetStartHiddenActive, CloseWindow, QuitApp, OpenComposerWindow, GetSystemTheme, NotifyStartupComplete, GetOAuthBuildStatus, GetOAuthWarningDisabled, SetOAuthWarningDisabled, GetLastSeenVersion, SetLastSeenVersion, GetAppInfo } from '../wailsjs/go/app/App.js'
   // @ts-ignore - wailsjs path
   import { smtp, folder, certificate } from '../wailsjs/go/models'
   // @ts-ignore - wailsjs runtime
@@ -374,6 +374,16 @@
     // Listen for external mailto from second instance (routed through backend)
     EventsOn('mailto:external', (data: MailtoData) => {
       handleMailtoData(data)
+    })
+
+    // Undo send outcomes (see handleQueueSend)
+    EventsOn('send:completed', () => {
+      addToast({ type: 'success', message: $_('composer.messageSent') })
+    })
+    EventsOn('send:failed', (data: { accountId: string, message: any, draftId: string, error: string }) => {
+      console.error('Queued send failed:', data.error)
+      addToast({ type: 'error', message: $_('composer.failedToSend') })
+      reopenUnsentMessage(data.accountId, data.message, data.draftId, $_('composer.sendFailedReopened'))
     })
 
     // Toast confirmation when a detached composer sends a message
@@ -784,6 +794,58 @@
       composerDraftId = null
       composerInitialMessage = null
       showComposer = true
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Undo send. The inline composer hands its message here; the backend sends
+  // it after the configured delay unless Undo is pressed first.
+  // ---------------------------------------------------------------------------
+  async function handleQueueSend(accountId: string, message: any, draftId: string) {
+    const id = await QueueSend(accountId, message, draftId)
+    if (!id) {
+      // Delay is off: already sent.
+      addToast({ type: 'success', message: $_('composer.messageSent') })
+      return
+    }
+    const seconds = await GetUndoSendSeconds().catch(() => 5)
+    addToast({
+      type: 'info',
+      message: $_('composer.sendingIn', { values: { seconds } }),
+      duration: seconds * 1000,
+      actions: [{ label: $_('common.undo'), onClick: () => undoQueuedSend(id) }],
+    })
+  }
+
+  async function undoQueuedSend(id: string) {
+    try {
+      const res = await CancelQueuedSend(id)
+      reopenUnsentMessage(res.accountId, res.message, res.draftId, $_('composer.sendUndone'))
+    } catch (err) {
+      console.error('Undo send failed:', err)
+      addToast({ type: 'error', message: $_('composer.alreadySent') })
+    }
+  }
+
+  // Put an unsent message back in front of the user: reopen it in the
+  // composer, or — if a composer is already open — keep it in Drafts.
+  async function reopenUnsentMessage(accountId: string, message: any, draftId: string, notice: string) {
+    if (!showComposer) {
+      composerAccountId = accountId
+      composerInitialMessage = message
+      composerDraftId = draftId || null
+      composerImagesLoaded = true
+      composerPrefillText = ''
+      showComposer = true
+      addToast({ type: 'info', message: notice })
+      return
+    }
+    try {
+      await SaveDraft(accountId, message, draftId || '')
+      addToast({ type: 'info', message: $_('composer.unsentSavedToDrafts') })
+    } catch (err) {
+      console.error('Failed to save unsent message as draft:', err)
+      addToast({ type: 'error', message: $_('composer.failedToSend') })
     }
   }
 
@@ -1728,6 +1790,7 @@
         draftId={composerDraftId}
         imagesLoaded={composerImagesLoaded}
         prefillText={composerPrefillText}
+        onQueueSend={handleQueueSend}
         onClose={closeComposer}
         onSent={closeComposer}
       />
