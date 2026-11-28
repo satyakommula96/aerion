@@ -1046,33 +1046,6 @@ func (s *Store) CountByFolder(folderID string) (int, error) {
 	return count, nil
 }
 
-// DeleteOlderThan deletes messages older than the specified time for an account
-// Returns the number of messages deleted
-func (s *Store) DeleteOlderThan(accountID string, before time.Time) (int, error) {
-	result, err := s.db.Exec(
-		"DELETE FROM messages WHERE account_id = ? AND date < ?",
-		accountID, before,
-	)
-	if err != nil {
-		return 0, fmt.Errorf("failed to delete old messages: %w", err)
-	}
-
-	affected, err := result.RowsAffected()
-	if err != nil {
-		return 0, fmt.Errorf("failed to get affected rows: %w", err)
-	}
-
-	if affected > 0 {
-		s.log.Info().
-			Str("accountID", accountID).
-			Time("before", before).
-			Int64("deleted", affected).
-			Msg("Deleted old messages based on sync period")
-	}
-
-	return int(affected), nil
-}
-
 // GetMessageUIDAndFolder returns the UID and folder_id for a message
 func (s *Store) GetMessageUIDAndFolder(messageID string) (uint32, string, error) {
 	var uidI64 int64
