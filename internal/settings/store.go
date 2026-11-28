@@ -40,6 +40,7 @@ const (
 	KeyShowMessageListProfilePics = "show_message_list_profile_pics" // render contact photos in the message-list avatar slot (default off)
 	KeyAlwaysShowMessageCheckbox  = "always_show_message_checkbox"   // reserve a fixed checkbox column instead of the hover/swipe slide-reveal (default off)
 	KeyShowViewerCircles          = "show_viewer_circles"
+	KeyChatView                   = "chat_view"               // show conversations as chat bubbles (default off)
 	KeyLastSeenVersion            = "last_seen_version"       // for "What's new in this version" launch dialog
 	KeyOAuthWarningDisabled       = "oauth_warning_disabled"  // user toggled "Don't show again" on the missing-OAuth-creds launch warning
 	KeySpellcheckEnabled          = "spellcheck_enabled"      // composer spellcheck master toggle (defaults on)
@@ -485,6 +486,25 @@ func (s *Store) SetShowViewerCircles(enabled bool) error {
 		v = "true"
 	}
 	return s.Set(KeyShowViewerCircles, v)
+}
+
+// GetChatView returns whether conversations are shown as chat bubbles
+// instead of stacked message cards. Default: false.
+func (s *Store) GetChatView() (bool, error) {
+	value, err := s.Get(KeyChatView)
+	if err != nil {
+		return false, err
+	}
+	return value == "true", nil
+}
+
+// SetChatView enables or disables the chat-style conversation view
+func (s *Store) SetChatView(enabled bool) error {
+	v := "false"
+	if enabled {
+		v = "true"
+	}
+	return s.Set(KeyChatView, v)
 }
 
 // GetMessageListSortOrder returns the current message list sort order

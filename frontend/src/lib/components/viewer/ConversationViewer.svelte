@@ -2,7 +2,7 @@
   import { onMount, onDestroy, tick } from 'svelte'
   import Icon from '@iconify/svelte'
   // @ts-ignore - wailsjs bindings
-  import { GetConversation, GetReadReceiptResponsePolicy, SendReadReceipt, IgnoreReadReceipt, GetMarkAsReadDelay, GetMessageSource, ProcessSMIMEMessage, ProcessPGPMessage, FetchMessageBody } from '../../../../wailsjs/go/app/App'
+  import { GetConversation, GetReadReceiptResponsePolicy, SendReadReceipt, IgnoreReadReceipt, GetMarkAsReadDelay, GetMessageSource, ProcessSMIMEMessage, ProcessPGPMessage, FetchMessageBody, GetAllAccountIdentities } from '../../../../wailsjs/go/app/App'
   // @ts-ignore - wailsjs bindings
   import { MarkAsRead, SetReadWithUndo, SetStarredWithUndo, Archive, Trash, MarkAsSpam, MarkAsNotSpam, DeletePermanently, Undo } from '../../../../wailsjs/go/app/App'
   // @ts-ignore - wailsjs path
@@ -18,7 +18,8 @@
   import MessageContextMenu from '$lib/components/common/MessageContextMenu.svelte'
   import { _ } from '$lib/i18n'
   import { isDialogGuardActive } from '$lib/stores/dialogGuard'
-  import { getShowViewerCircles, getDarkMailContent } from '$lib/stores/settings.svelte'
+  import { getShowViewerCircles, getDarkMailContent, getChatView } from '$lib/stores/settings.svelte'
+  import { hasQuotedContent } from '$lib/utils/quotes'
   import { getIsDarkActive } from '$lib/stores/theme.svelte'
 
   interface Props {
@@ -454,7 +455,7 @@
       if (conversation.messages) {
         const newExpanded = new Set(expandedMessages)
         conversation.messages.forEach((m, i) => {
-          if (!m.isRead || i === conversation!.messages!.length - 1) {
+          if (getChatView() || !m.isRead || i === conversation!.messages!.length - 1) {
             newExpanded.add(m.id)
           }
         })
@@ -505,8 +506,9 @@
       if (conversation?.messages) {
         const newExpanded = new Set<string>()
         conversation.messages.forEach((m, i) => {
-          // Expand if unread or if it's the last message
-          if (!m.isRead || i === conversation!.messages!.length - 1) {
+          // Expand if unread or if it's the last message; the chat view
+          // shows every message open, like a chat transcript
+          if (getChatView() || !m.isRead || i === conversation!.messages!.length - 1) {
             newExpanded.add(m.id)
           }
         })
@@ -1157,6 +1159,51 @@
       : (conversation?.messages ?? [])
   )
 
+  // ---------------------------------------------------------------------------
+  // Chat-style view (Settings → General). Messages render as bubbles: the
+  // user's own on the right, others on the left, quoted history hidden.
+  // ---------------------------------------------------------------------------
+  const chatView = $derived(getChatView())
+
+  // Lowercased addresses of the user's accounts and identities, used to put
+  // their own messages on the right. Loaded when the chat view is on.
+  let ownAddresses = $state<Set<string>>(new Set())
+  $effect(() => {
+    if (!chatView) return
+    GetAllAccountIdentities()
+      .then((groups) => {
+        const addrs = new Set<string>()
+        for (const g of groups ?? []) {
+          if (g.account?.email) addrs.add(g.account.email.toLowerCase())
+          for (const id of g.identities ?? []) {
+            if (id.email) addrs.add(id.email.toLowerCase())
+          }
+        }
+        ownAddresses = addrs
+      })
+      .catch((err) => console.error('Failed to load identities for chat view:', err))
+  })
+
+  function isOwnMessage(msg: messageModels.Message): boolean {
+    return !!msg.fromEmail && ownAddresses.has(msg.fromEmail.toLowerCase())
+  }
+
+  // Messages whose quoted history the user chose to show in the chat view.
+  let showQuotedFor = $state<Set<string>>(new Set())
+  function toggleQuoted(id: string) {
+    const next = new Set(showQuotedFor)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    showQuotedFor = next
+  }
+
+  function displayedBodyHtml(msg: messageModels.Message): string {
+    return (msg.hasPGP && pgpResults[msg.id] ? pgpResults[msg.id].bodyHtml : msg.hasSMIME && smimeResults[msg.id] ? smimeResults[msg.id].bodyHtml : msg.bodyHtml) ?? ''
+  }
+  function displayedBodyText(msg: messageModels.Message): string {
+    return (msg.hasPGP && pgpResults[msg.id] ? pgpResults[msg.id].bodyText : msg.hasSMIME && smimeResults[msg.id] ? smimeResults[msg.id].bodyText : msg.bodyText) ?? ''
+  }
+
   // Reference to the scrollable content area
   let contentContainerRef = $state<HTMLDivElement | null>(null)
   const SCROLL_AMOUNT = 100 // pixels to scroll per keypress
@@ -1481,6 +1528,7 @@
             {#each visibleMessages as msg, _index (msg.id)}
               {@const isExpanded = expandedMessages.has(msg.id)}
               {@const isFocusedMsg = inFocusMode && focusModeKind === 'message' && focusedMessageIdInFocus === msg.id}
+              {@const own = chatView && isOwnMessage(msg)}
 
               <!-- Wrap each message in its own context menu -->
               <MessageContextMenu
@@ -1494,7 +1542,9 @@
                 {onReply}
               >
                 <div
-                  class="border rounded-lg overflow-hidden transition-all {focusedMessageId === msg.id ? 'border-primary ring-2 ring-primary/20' : 'border-border'}"
+                  class="border overflow-hidden transition-all {chatView
+                    ? `w-[85%] rounded-2xl ${own ? 'ml-auto rounded-br-sm bg-primary/10' : 'mr-auto rounded-bl-sm bg-muted/40'}`
+                    : 'rounded-lg'} {focusedMessageId === msg.id ? 'border-primary ring-2 ring-primary/20' : own ? 'border-primary/30' : 'border-border'}"
                   data-message-id={msg.id}
                   tabindex="-1"
                   role="button"
@@ -1510,7 +1560,7 @@
                 >
                 <!-- Message Header (always visible, clickable to expand/collapse) -->
                 <div
-                  class="w-full flex items-start gap-3 p-4 text-left hover:bg-muted/50 transition-colors cursor-pointer {!isExpanded ? 'bg-muted/30' : ''}"
+                  class="w-full flex items-start gap-3 {chatView ? 'px-4 py-3' : 'p-4'} text-left hover:bg-muted/50 transition-colors cursor-pointer {!isExpanded && !chatView ? 'bg-muted/30' : ''}"
                   onclick={() => toggleMessage(msg.id)}
                   onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') toggleMessage(msg.id) }}
                   onfocus={() => focusedMessageId = msg.id}
@@ -1518,7 +1568,7 @@
                   tabindex="0"
                 >
                   <!-- Sender circle (colored, with initials) -->
-                  {#if getShowViewerCircles()}
+                  {#if getShowViewerCircles() && !own}
                     <div
                       class="w-10 h-10 rounded-full flex-shrink-0 flex items-center justify-center text-sm font-medium {getAvatarColor(msg.fromEmail)}"
                     >
@@ -1529,7 +1579,8 @@
                   <!-- Header Info -->
                   <div class="flex-1 min-w-0">
                     <div class="flex items-center gap-2 flex-wrap">
-                      <span class="font-medium text-foreground">{msg.fromName || $_('viewer.unknown')}</span>
+                      <span class="font-medium text-foreground">{own ? $_('viewer.you') : (msg.fromName || $_('viewer.unknown'))}</span>
+                      {#if !own}
                       <span
                         role="button"
                         tabindex="0"
@@ -1538,6 +1589,7 @@
                         onclick={(e) => { e.stopPropagation(); copyToClipboard(formatEmailForCopy(msg.fromName, msg.fromEmail), $_('viewer.from')) }}
                         onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); copyToClipboard(formatEmailForCopy(msg.fromName, msg.fromEmail), $_('viewer.from')) }}}
                       >&lt;{msg.fromEmail}&gt;</span>
+                      {/if}
 
                       <!-- Unread indicator -->
                       {#if !msg.isRead}
@@ -1559,7 +1611,7 @@
                       </div>
                     {/if}
 
-                    {#if msg.toList}
+                    {#if msg.toList && !chatView}
                       {@const recipients = parseRecipients(msg.toList)}
                       <div class="text-sm text-muted-foreground flex flex-wrap items-center gap-1">
                         <span class="opacity-60">{$_('viewer.to')}</span>
@@ -1576,7 +1628,7 @@
                       </div>
                     {/if}
 
-                    {#if msg.ccList}
+                    {#if msg.ccList && !chatView}
                       {@const ccRecipients = parseRecipients(msg.ccList)}
                       {#if ccRecipients.length > 0}
                         <div class="text-sm text-muted-foreground flex flex-wrap items-center gap-1">
@@ -1595,7 +1647,7 @@
                       {/if}
                     {/if}
 
-                    {#if msg.bccList}
+                    {#if msg.bccList && !chatView}
                       {@const bccRecipients = parseRecipients(msg.bccList)}
                       {#if bccRecipients.length > 0}
                         <div class="text-sm text-muted-foreground flex flex-wrap items-center gap-1">
@@ -1668,7 +1720,7 @@
                 <!-- Message Body (visible when expanded) -->
                 {#if isExpanded}
                   <div class="px-4 pb-4 pt-0">
-                    <div class="ml-13 pl-3 border-l-2 border-border">
+                    <div class={chatView ? '' : 'ml-13 pl-3 border-l-2 border-border'}>
                       <!-- Read Receipt Banner -->
                       {#if shouldShowReadReceiptBanner(msg) && readReceiptPolicy === 'ask'}
                         <div class="flex items-center justify-between gap-3 px-3 py-2 mb-4 bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800 rounded-md">
@@ -1813,18 +1865,31 @@
                           <!-- Show placeholder while processing -->
                           <div class="text-muted-foreground text-sm italic py-4">{$_('viewer.decryptingMessage')}</div>
                         {:else}
+                          {@const bodyHtml = displayedBodyHtml(msg)}
+                          {@const bodyText = displayedBodyText(msg)}
+                          {@const quoted = chatView && hasQuotedContent(bodyHtml, bodyText)}
                           <EmailBody
                             bind:this={emailBodyRefs[msg.id]}
                             messageId={msg.id}
                             accountId={msg.accountId}
-                            bodyHtml={msg.hasPGP && pgpResults[msg.id] ? pgpResults[msg.id].bodyHtml : msg.hasSMIME && smimeResults[msg.id] ? smimeResults[msg.id].bodyHtml : msg.bodyHtml}
-                            bodyText={msg.hasPGP && pgpResults[msg.id] ? pgpResults[msg.id].bodyText : msg.hasSMIME && smimeResults[msg.id] ? smimeResults[msg.id].bodyText : msg.bodyText}
+                            {bodyHtml}
+                            {bodyText}
                             fromEmail={msg.fromEmail}
                             onCompose={onComposeToAddress}
                             onImagesLoaded={() => messagesWithImagesLoaded.add(msg.id)}
                             encryptedInlineAttachments={pgpResults[msg.id]?.inlineAttachments ?? smimeResults[msg.id]?.inlineAttachments}
                             darken={shouldDarkenMessage(msg.id)}
+                            hideQuoted={quoted && !showQuotedFor.has(msg.id)}
                           />
+                          {#if quoted}
+                            <button
+                              class="mt-2 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors"
+                              onclick={() => toggleQuoted(msg.id)}
+                            >
+                              <Icon icon="mdi:dots-horizontal" class="w-4 h-4" />
+                              {showQuotedFor.has(msg.id) ? $_('viewer.hideQuoted') : $_('viewer.showQuoted')}
+                            </button>
+                          {/if}
                         {/if}
                       </div>
 

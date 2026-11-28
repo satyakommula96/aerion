@@ -422,6 +422,10 @@ export function GetAutostart() {
   return window['go']['app']['App']['GetAutostart']();
 }
 
+export function GetChatView() {
+  return window['go']['app']['App']['GetChatView']();
+}
+
 export function GetComposerFormat() {
   return window['go']['app']['App']['GetComposerFormat']();
 }
@@ -1100,6 +1104,10 @@ export function SetAlwaysShowMessageCheckbox(arg1) {
 
 export function SetAutostart(arg1) {
   return window['go']['app']['App']['SetAutostart'](arg1);
+}
+
+export function SetChatView(arg1) {
+  return window['go']['app']['App']['SetChatView'](arg1);
 }
 
 export function SetComposerFormat(arg1) {

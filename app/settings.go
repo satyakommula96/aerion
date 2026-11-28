@@ -124,6 +124,16 @@ func (a *App) SetShowViewerCircles(enabled bool) error {
 	return a.settingsStore.SetShowViewerCircles(enabled)
 }
 
+// GetChatView returns whether conversations are shown as chat bubbles
+func (a *App) GetChatView() (bool, error) {
+	return a.settingsStore.GetChatView()
+}
+
+// SetChatView enables or disables the chat-style conversation view
+func (a *App) SetChatView(enabled bool) error {
+	return a.settingsStore.SetChatView(enabled)
+}
+
 // GetMessageListSortOrder returns the message list sort order setting
 func (a *App) GetMessageListSortOrder() (string, error) {
 	return a.settingsStore.GetMessageListSortOrder()

@@ -9,6 +9,7 @@
   import { _ } from '$lib/i18n'
   import { toasts } from '$lib/stores/toast'
   import { getAlwaysLoadImages, getThemeMode } from '$lib/stores/settings.svelte'
+  import { HIDE_QUOTED_CSS, stripQuotedText } from '$lib/utils/quotes'
 
   interface Props {
     messageId: string
@@ -20,9 +21,11 @@
     onImagesLoaded?: () => void
     encryptedInlineAttachments?: Record<string, string>
     darken?: boolean
+    /** Hide quoted earlier messages (chat-style view). */
+    hideQuoted?: boolean
   }
 
-  let { messageId, accountId: _accountId, bodyHtml = '', bodyText = '', fromEmail = '', onCompose, onImagesLoaded, encryptedInlineAttachments, darken = false }: Props = $props()
+  let { messageId, accountId: _accountId, bodyHtml = '', bodyText = '', fromEmail = '', onCompose, onImagesLoaded, encryptedInlineAttachments, darken = false, hideQuoted = false }: Props = $props()
 
   // State for remote image handling
   let imagesBlocked = $state(true)
@@ -167,7 +170,7 @@
     return 0
   }
 
-  function buildIframeContent(html: string, applyDarken: boolean): string {
+  function buildIframeContent(html: string, applyDarken: boolean, applyHideQuoted: boolean): string {
     const processedHtml = processHtml(html, imagesBlocked)
     const imgSrc = imagesBlocked ? "'self' data:" : '* data:'
 
@@ -382,6 +385,7 @@
     a { color: #2563eb; }
     /* Only apply defaults to elements without inline styles */
     blockquote:not([style]) { margin: 0.5em 0; padding-left: 1em; border-left: 3px solid #e5e7eb; color: #6b7280; }
+    ${applyHideQuoted ? HIDE_QUOTED_CSS : ''}
     pre:not([style]) { background: #f3f4f6; padding: 0.5em; border-radius: 4px; overflow-x: auto; }
     /* Remove table/td defaults that conflict with email layouts */
   </sty` + `le>
@@ -643,9 +647,10 @@ ${processedHtml}
     void imagesBlocked // dependency only
     void getThemeMode() // rebuild when theme changes so dark-mail invert re-derives
     const applyDarken = darken
+    const applyHideQuoted = hideQuoted
 
     if (iframeElement && html) {
-      const content = buildIframeContent(html, applyDarken)
+      const content = buildIframeContent(html, applyDarken, applyHideQuoted)
       iframeElement.srcdoc = content
       iframeReady = false
       lastSentMessageId = null
@@ -798,7 +803,7 @@ ${processedHtml}
       }}
     >
       <!-- eslint-disable-next-line svelte/no-at-html-tags -- linkifyText escapes user content; only injects safe <a> tags around URLs -->
-      {@html linkifyText(bodyText)}
+      {@html linkifyText(hideQuoted ? stripQuotedText(bodyText) : bodyText)}
     </div>
   {:else}
     <p class="text-muted-foreground italic">{$_('viewer.noContent')}</p>
