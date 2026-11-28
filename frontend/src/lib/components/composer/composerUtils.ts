@@ -92,6 +92,25 @@ export function plainTextToHtml(text: string): string {
 }
 
 /**
+ * Converts text typed outside the editor (e.g. the chat view's quick-reply
+ * bar) to the editor's own structure: one <p> per line and an empty <p></p>
+ * per blank line. That is what pressing Enter produces in the composer, and
+ * what addParagraphStyles expects when it zeroes paragraph margins and turns
+ * empty paragraphs into <br> — so blank lines between paragraphs survive.
+ * (plainTextToHtml groups lines into margin-separated paragraphs instead,
+ * which collapse once margins are zeroed.)
+ */
+export function typedTextToEditorHtml(text: string): string {
+  const escape = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  return text
+    .replace(/\r\n?/g, '\n')
+    .replace(/^\n+|\n+$/g, '')
+    .split('\n')
+    .map((line) => (line.trim() === '' ? '<p></p>' : `<p>${escape(line)}</p>`))
+    .join('')
+}
+
+/**
  * Read file as base64 string (without data URL prefix)
  */
 export function readFileAsBase64(file: File): Promise<string> {

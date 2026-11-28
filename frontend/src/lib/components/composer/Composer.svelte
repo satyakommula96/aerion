@@ -37,6 +37,7 @@
     htmlToPlainText,
     parseFileUris,
     plainTextToHtml,
+    typedTextToEditorHtml,
     readFileAsBase64,
     readFileAsDataUrl,
     textMentionsAttachment,
@@ -886,7 +887,7 @@
         if (isPlainTextMode) {
           plainTextContent = prefillText.trim() + '\n' + plainTextContent
         } else {
-          editor?.commands.insertContentAt(0, plainTextToHtml(prefillText.trim()))
+          editor?.commands.insertContentAt(0, typedTextToEditorHtml(prefillText))
         }
       }
       // Focus editor body for reply/reply-all, To field for new/forward

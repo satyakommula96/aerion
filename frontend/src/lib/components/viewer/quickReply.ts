@@ -13,7 +13,7 @@
 // @ts-ignore - wailsjs path
 import { smtp, account } from '../../../../wailsjs/go/models'
 import { buildSignatureHtml, insertSignatureIntoContent, shouldAppendSignature, type ComposeMode } from '../composer/composerSignature'
-import { addParagraphStyles, plainTextToHtml, htmlToPlainText } from '../composer/composerUtils'
+import { addParagraphStyles, typedTextToEditorHtml, htmlToPlainText } from '../composer/composerUtils'
 
 export type QuickReplyMode = 'reply' | 'reply-all'
 
@@ -48,7 +48,7 @@ export function buildQuickReply(
 
   // The reply body starts with the composer's empty typing area ("<p></p>");
   // the user's text replaces it, exactly where the composer's cursor starts.
-  const userHtml = plainTextToHtml(userText.trim())
+  const userHtml = typedTextToEditorHtml(userText)
   html = html.startsWith('<p></p>') ? userHtml + html.slice('<p></p>'.length) : userHtml + html
   html = restoreBlockedImages(addParagraphStyles(html))
 
