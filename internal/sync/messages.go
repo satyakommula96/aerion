@@ -125,13 +125,13 @@ func (e *Engine) SyncMessages(ctx context.Context, accountID, folderID string, s
 			Int("syncPeriodDays", syncPeriodDays).
 			Msg("Using date-based sync filter")
 
-		// Delete local messages older than sync period
-		deleted, err := e.messageStore.DeleteOlderThan(accountID, sinceDate)
-		if err != nil {
-			e.log.Warn().Err(err).Msg("Failed to delete old messages")
-		} else if deleted > 0 {
-			e.log.Info().Int("deleted", deleted).Msg("Deleted messages older than sync period")
-		}
+		// Local messages outside the window are removed by the UID reconcile
+		// below: UID SEARCH SINCE uses the server's INTERNALDATE, so anything
+		// local that isn't in the result is dropped for this folder. A
+		// separate "DELETE ... WHERE account_id = ? AND date < ?" used to run
+		// here; it keyed on the sender's Date header (zero when missing or
+		// unparseable, often back-dated) and spanned the whole account, so
+		// such messages were deleted and re-downloaded on every sync.
 	}
 
 	// Get local message UIDs
@@ -800,6 +800,7 @@ func (e *Engine) fetchMessageHeaders(ctx context.Context, client *imapclient.Cli
 		var flags []imap.Flag
 		var rfc822Size int64
 		var headerBytes []byte
+		var internalDate time.Time
 
 		for {
 			item := msg.Next()
@@ -810,6 +811,8 @@ func (e *Engine) fetchMessageHeaders(ctx context.Context, client *imapclient.Cli
 			switch data := item.(type) {
 			case imapclient.FetchItemDataUID:
 				fetchedUID = data.UID
+			case imapclient.FetchItemDataInternalDate:
+				internalDate = data.Time
 			case imapclient.FetchItemDataEnvelope:
 				envelope = data.Envelope
 			case imapclient.FetchItemDataFlags:
@@ -855,6 +858,11 @@ func (e *Engine) fetchMessageHeaders(ctx context.Context, client *imapclient.Cli
 
 		// Parse envelope using shared helper
 		applyEnvelopeToMessage(m, envelope)
+		// No usable Date header: fall back to the server's INTERNALDATE so the
+		// message sorts and displays sensibly (as header recovery already does).
+		if m.Date.IsZero() && !internalDate.IsZero() {
+			m.Date = internalDate.UTC()
+		}
 
 		// Extract References and read receipt header from header bytes
 		var references []string

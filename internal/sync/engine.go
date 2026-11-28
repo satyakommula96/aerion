@@ -33,11 +33,25 @@ const (
 )
 
 // Body fetch batch limits (hybrid byte + count based, like Geary)
+//
+// Body sync downloads whole messages, so a batch's bytes include
+// attachments. Each FETCH costs a server round trip (~0.5 s observed on
+// Gmail) on top of transfer time. With the old 512KB / 256KB byte caps a
+// mailbox averaging ~500KB per message ran almost entirely one message per
+// FETCH: ~2 messages/s at ~0.8 MB/s on a link that sustained 8+ MB/s.
+// The caps are a memory bound, not a hard one — a single message up to
+// maxMessageSize is always admitted (bodyBatchMinMessages) — so a few MB
+// per batch costs little memory while amortizing the round trip.
 const (
-	bodyBatchMaxBytes    = 512 * 1024 // 512KB max per batch (memory safety)
-	bodyBatchMaxMessages = 50         // Never more than 50 messages per batch
-	bodyBatchMinMessages = 1          // At least 1 message per batch (for oversized emails)
-	bodyBatchQueryLimit  = 200        // Query more candidates to allow byte-based batching
+	bodyBatchMaxBytes    = 8 * 1024 * 1024 // 8MB max per batch
+	bodyBatchMaxMessages = 50              // Never more than 50 messages per batch
+	bodyBatchMinMessages = 1               // At least 1 message per batch (for oversized emails)
+	bodyBatchQueryLimit  = 200             // Query more candidates to allow byte-based batching
+
+	// Large mailboxes (>1000 messages without bodies) use smaller batches
+	// for more frequent progress updates and cheaper retry of a failed batch.
+	bodyBatchLargeMaxBytes    = 4 * 1024 * 1024 // 4MB
+	bodyBatchLargeMaxMessages = 25
 )
 
 // Size limits for reading to prevent memory exhaustion

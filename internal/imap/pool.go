@@ -217,6 +217,10 @@ func (p *Pool) GetConnection(ctx context.Context, accountID string) (*PooledConn
 	acquireStart := time.Now()
 	p.mu.Lock()
 
+	// Connections that failed the health probe below; removed after the scan
+	// so the slice being ranged over isn't modified mid-iteration.
+	var dead []*PooledConnection
+
 	// Try to find an available connection
 	if conns, ok := p.connections[accountID]; ok {
 		for _, conn := range conns {
@@ -230,13 +234,24 @@ func (p *Pool) GetConnection(ctx context.Context, accountID string) (*PooledConn
 			// it so that stall is visible in the log instead of inferred.
 			healthy := p.probeIfStaleLocked(conn, accountID)
 			if !healthy {
+				// Evict it now. Skipping it left the dead connection counted
+				// against MaxConnections until CleanupIdle (15 min), so an
+				// account whose idle sockets all died (Proton Bridge, NAT
+				// timeout) could not open a replacement and every caller
+				// waited out WaiterTimeout.
+				if conn.client != nil {
+					conn.client.ForceClose()
+					conn.client = nil
+				}
 				conn.mu.Unlock()
+				dead = append(dead, conn)
 				continue
 			}
 			conn.inUse = true
 			conn.lastUsed = time.Now()
 			conn.mu.Unlock()
-			poolSize := len(conns)
+			p.evictLocked(accountID, dead)
+			poolSize := len(p.connections[accountID])
 			p.mu.Unlock()
 
 			p.log.Debug().
@@ -247,6 +262,8 @@ func (p *Pool) GetConnection(ctx context.Context, accountID string) (*PooledConn
 			return conn, nil
 		}
 	}
+
+	p.evictLocked(accountID, dead)
 
 	// Count current connections for this account (live + being created)
 	currentCount := len(p.connections[accountID]) + p.pending[accountID]
@@ -299,34 +316,22 @@ func (p *Pool) GetConnection(ctx context.Context, accountID string) (*PooledConn
 			// Channel was closed by CloseAccount/CloseAll — pool is being cleared
 			return nil, fmt.Errorf("connection pool closed")
 		}
+		if conn == poolRetrySignal {
+			// A slot was freed (a dead connection left the pool) rather than
+			// a connection handed over: go back and open one.
+			return p.GetConnection(ctx, accountID)
+		}
 		p.log.Debug().
 			Str("account", accountID).
 			Dur("acquire", time.Since(acquireStart)).
 			Msg("Acquired connection from waiter queue")
 		return conn, nil
 	case <-ctx.Done():
-		// Remove ourselves from waiters
-		p.mu.Lock()
-		waiters := p.waiters[accountID]
-		for i, w := range waiters {
-			if w == waiter {
-				p.waiters[accountID] = append(waiters[:i], waiters[i+1:]...)
-				break
-			}
-		}
-		p.mu.Unlock()
+		p.abandonWaiter(accountID, waiter)
 		return nil, ctx.Err()
 	case <-time.After(p.config.WaiterTimeout):
 		// Timeout waiting for connection - pool may be deadlocked
-		p.mu.Lock()
-		waiters := p.waiters[accountID]
-		for i, w := range waiters {
-			if w == waiter {
-				p.waiters[accountID] = append(waiters[:i], waiters[i+1:]...)
-				break
-			}
-		}
-		p.mu.Unlock()
+		p.abandonWaiter(accountID, waiter)
 		p.log.Warn().
 			Str("account", accountID).
 			Dur("timeout", p.config.WaiterTimeout).
@@ -436,13 +441,20 @@ func (p *Pool) Release(conn *PooledConnection) {
 		return
 	}
 
+	// The connection stays marked inUse until it is handed off under p.mu
+	// below. Clearing inUse here (before taking p.mu) let a concurrent
+	// GetConnection grab it in the gap, after which this Release also gave it
+	// to a queued waiter: two goroutines sharing one go-imap client, each
+	// SELECTing its own mailbox before STORE/EXPUNGE.
+	//
+	// The NOOP probe runs without conn.mu: the caller owns the connection, and
+	// holding conn.mu across a network round trip stalled every GetConnection
+	// (which holds p.mu while locking each conn.mu). A concurrent
+	// CloseAccount/Discard force-closes the client, which just fails the NOOP.
 	conn.mu.Lock()
-	conn.inUse = false
-	healthy := conn.isHealthyLocked()
-	if healthy {
-		conn.lastUsed = time.Now()
-	}
+	client := conn.client
 	conn.mu.Unlock()
+	healthy := client != nil && client.client != nil && client.client.Noop().Wait() == nil
 
 	// An unhealthy connection must LEAVE the pool, not merely be withheld from
 	// waiters: GetConnection trusts recently-used connections without a probe,
@@ -480,22 +492,98 @@ func (p *Pool) Release(conn *PooledConnection) {
 		return
 	}
 
-	// Check if anyone is waiting for a connection for this account
+	conn.mu.Lock()
+	conn.lastUsed = time.Now()
+
+	// Check if anyone is waiting for a connection for this account. The
+	// connection is still inUse, so it passes straight to the waiter.
 	if waiters, ok := p.waiters[conn.accountID]; ok && len(waiters) > 0 {
 		waiter := waiters[0]
 		p.waiters[conn.accountID] = waiters[1:]
-
-		conn.mu.Lock()
-		conn.inUse = true
 		conn.mu.Unlock()
 
 		waiter <- conn
 		return
 	}
 
+	conn.inUse = false
+	conn.mu.Unlock()
+
 	p.log.Debug().
 		Str("account", conn.accountID).
 		Msg("Connection released to pool")
+}
+
+// poolRetrySignal is sent to a waiter when a slot frees up without a
+// connection to hand over (a dead connection was evicted). The waiter retries
+// GetConnection, which can now open a new connection. It is never returned to
+// callers.
+var poolRetrySignal = &PooledConnection{}
+
+// evictLocked removes connections from the account's pool (their clients must
+// already be closed) and wakes one waiter per freed slot. Caller holds p.mu.
+func (p *Pool) evictLocked(accountID string, gone []*PooledConnection) {
+	if len(gone) == 0 {
+		return
+	}
+	freed := 0
+	for _, conn := range gone {
+		conns := p.connections[accountID]
+		for i, c := range conns {
+			if c == conn {
+				p.connections[accountID] = append(conns[:i], conns[i+1:]...)
+				freed++
+				break
+			}
+		}
+	}
+	if len(p.connections[accountID]) == 0 {
+		delete(p.connections, accountID)
+	}
+	for ; freed > 0 && len(p.waiters[accountID]) > 0; freed-- {
+		w := p.waiters[accountID][0]
+		p.waiters[accountID] = p.waiters[accountID][1:]
+		w <- poolRetrySignal
+	}
+	p.log.Info().
+		Str("account", accountID).
+		Int("evicted", len(gone)).
+		Msg("Evicted dead connections from pool")
+}
+
+// abandonWaiter removes a waiter that gave up (timeout or cancellation). If a
+// Release or eviction already dequeued it and sent on its buffered channel,
+// that send is recovered here so the connection isn't stranded as inUse.
+func (p *Pool) abandonWaiter(accountID string, waiter chan *PooledConnection) {
+	p.mu.Lock()
+	waiters := p.waiters[accountID]
+	for i, w := range waiters {
+		if w == waiter {
+			p.waiters[accountID] = append(waiters[:i], waiters[i+1:]...)
+			p.mu.Unlock()
+			return
+		}
+	}
+	p.mu.Unlock()
+
+	select {
+	case conn := <-waiter:
+		switch {
+		case conn == nil:
+			// Channel closed by CloseAccount; nothing to recover.
+		case conn == poolRetrySignal:
+			// Pass the freed slot on to the next waiter, if any.
+			p.mu.Lock()
+			if ws := p.waiters[accountID]; len(ws) > 0 {
+				p.waiters[accountID] = ws[1:]
+				ws[0] <- poolRetrySignal
+			}
+			p.mu.Unlock()
+		default:
+			p.Release(conn)
+		}
+	default:
+	}
 }
 
 // Discard removes a connection from the pool without returning it for reuse.
@@ -517,19 +605,8 @@ func (p *Pool) Discard(conn *PooledConnection) {
 	}
 	conn.mu.Unlock()
 
-	// Remove from pool
-	if conns, ok := p.connections[conn.accountID]; ok {
-		for i, c := range conns {
-			if c == conn {
-				p.connections[conn.accountID] = append(conns[:i], conns[i+1:]...)
-				break
-			}
-		}
-		// Clean up empty account entry
-		if len(p.connections[conn.accountID]) == 0 {
-			delete(p.connections, conn.accountID)
-		}
-	}
+	// Remove from pool and wake a waiter for the freed slot
+	p.evictLocked(conn.accountID, []*PooledConnection{conn})
 
 	p.log.Info().
 		Str("account", conn.accountID).

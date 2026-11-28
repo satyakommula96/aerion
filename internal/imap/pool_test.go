@@ -1,6 +1,8 @@
 package imap
 
 import (
+	"context"
+	"errors"
 	"testing"
 	"time"
 )
@@ -134,5 +136,77 @@ func TestCreateGate_BoundsPerAccount(t *testing.T) {
 	case <-entered:
 	case <-time.After(time.Second):
 		t.Fatal("waiting creator did not proceed after a gate slot was released")
+	}
+}
+
+// A dead idle connection must be evicted on acquisition, freeing its slot for
+// a fresh login. Before, the probe failure just skipped it: with the pool full
+// of dead connections every caller waited out WaiterTimeout (2 min) until
+// CleanupIdle removed them 15 minutes later.
+func TestGetConnection_EvictsDeadIdleConnection(t *testing.T) {
+	cfg := DefaultPoolConfig()
+	cfg.MaxConnections = 1
+	cfg.WaiterTimeout = 5 * time.Second
+	credsCalled := false
+	p := NewPool(cfg, func(string) (*ClientConfig, error) {
+		credsCalled = true
+		return nil, errors.New("no credentials in test")
+	})
+	dead := &PooledConnection{accountID: "acct", lastUsed: time.Now().Add(-time.Hour)}
+	p.connections["acct"] = []*PooledConnection{dead}
+
+	start := time.Now()
+	_, err := p.GetConnection(context.Background(), "acct")
+	if err == nil {
+		t.Fatal("expected the credential error from creating a replacement")
+	}
+	if !credsCalled {
+		t.Fatalf("GetConnection waited instead of replacing the dead connection: %v", err)
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Fatalf("acquisition took %v; dead connection should be evicted immediately", d)
+	}
+	if n := len(p.connections["acct"]); n != 0 {
+		t.Fatalf("dead connection still in pool: %d entries", n)
+	}
+}
+
+// Discarding a connection frees a slot, so a queued waiter must be woken to
+// open a replacement instead of sitting out WaiterTimeout.
+func TestDiscard_WakesWaiter(t *testing.T) {
+	p, conn := newTestPoolWithDeadConn(t, time.Now())
+	waiter := make(chan *PooledConnection, 1)
+	p.waiters["acct"] = []chan *PooledConnection{waiter}
+
+	p.Discard(conn)
+
+	select {
+	case got := <-waiter:
+		if got != poolRetrySignal {
+			t.Fatalf("waiter got %p, want poolRetrySignal", got)
+		}
+	default:
+		t.Fatal("waiter was not woken after Discard freed a slot")
+	}
+	if n := len(p.waiters["acct"]); n != 0 {
+		t.Fatalf("woken waiter still queued: %d", n)
+	}
+}
+
+// A waiter that gives up after Release already dequeued it and sent a
+// connection must hand that connection back; otherwise it stays inUse forever
+// and permanently costs the account a pool slot.
+func TestAbandonWaiter_RecoversHandedOffConnection(t *testing.T) {
+	p, conn := newTestPoolWithDeadConn(t, time.Now())
+	conn.inUse = true
+	waiter := make(chan *PooledConnection, 1)
+	waiter <- conn // Release dequeued the waiter and sent before it timed out
+
+	p.abandonWaiter("acct", waiter)
+
+	// conn has no client, so the recovering Release discards it — either way
+	// it must no longer be held.
+	if n := len(p.connections["acct"]); n != 0 {
+		t.Fatalf("handed-off connection stranded in pool: %d entries", n)
 	}
 }

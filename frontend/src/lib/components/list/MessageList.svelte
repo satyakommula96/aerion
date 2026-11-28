@@ -116,6 +116,9 @@
   let searchTotalCount = $state(0)
   let searchOffset = $state(0)
   let isSearching = $state(false)
+  // Bumped by every new search (and clearSearch). An in-flight search or
+  // load-more applies its results only if no newer one has started since.
+  let searchGeneration = 0
   let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null
 
   // Filter state
@@ -354,6 +357,8 @@
     checkedThreadIds = new Set()
     lastClickedIndex = null
     // Clear search state when folder changes
+    searchGeneration++ // and discard results of any search still in flight
+    isSearching = false
     showSearch = false
     searchQuery = ''
     searchResults = []
@@ -591,6 +596,8 @@
 
     if (!searchQuery.trim()) {
       // Clear search immediately if query is empty
+      searchGeneration++
+      isSearching = false
       searchResults = []
       searchTotalCount = 0
       serverSearchResults = []
@@ -611,16 +618,18 @@
   // Perform the actual search
   async function performSearch() {
     const query = searchQuery.trim()
+    const gen = ++searchGeneration
     if (!query) {
       searchResults = []
       searchTotalCount = 0
       searchOffset = 0
+      isSearching = false
       return
     }
 
-    // Don't start a new search if one is already in progress
-    if (isSearching) return
-
+    // A search already in flight is superseded rather than blocking this one:
+    // returning early here dropped the newer query, leaving results for "foo"
+    // shown under "foobar" until the user typed again.
     isSearching = true
     error = null
     searchOffset = 0  // Reset offset for new search
@@ -641,6 +650,7 @@
         ])
       }
 
+      if (gen !== searchGeneration) return
       searchResults = results || []
       searchTotalCount = count
       // Auto-select first search result for keyboard navigation
@@ -649,9 +659,9 @@
       }
     } catch (err) {
       console.error('Search failed:', err)
-      error = $_('viewer.failedToLoadMessages')
+      if (gen === searchGeneration) error = $_('viewer.failedToLoadMessages')
     } finally {
-      isSearching = false
+      if (gen === searchGeneration) isSearching = false
     }
   }
 
@@ -667,6 +677,7 @@
     }
 
     isSearching = true
+    const gen = searchGeneration
     const newOffset = searchOffset + PAGE_SIZE
 
     try {
@@ -677,20 +688,23 @@
         results = await SearchConversations(accountId, folderId, query, newOffset, PAGE_SIZE, filterMode)
       }
 
+      if (gen !== searchGeneration) return
       if (results && results.length > 0) {
         searchResults = [...searchResults, ...results]
         searchOffset = newOffset
       }
     } catch (err) {
       console.error('Load more search results failed:', err)
-      error = $_('viewer.failedToLoadMessages')
+      if (gen === searchGeneration) error = $_('viewer.failedToLoadMessages')
     } finally {
-      isSearching = false
+      if (gen === searchGeneration) isSearching = false
     }
   }
 
   // Clear search and return to normal view
   function clearSearch() {
+    searchGeneration++
+    isSearching = false
     searchQuery = ''
     searchResults = []
     searchTotalCount = 0

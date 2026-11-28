@@ -393,6 +393,8 @@
       }
       conversation = null
       expandedMessages = new Set()
+      // A load abandoned mid-flight no longer clears this itself.
+      loading = false
     }
   })
 
@@ -411,6 +413,15 @@
     }, 300)
   }
 
+  // True while the viewer still shows (tid, fid). Async results must be
+  // checked against this before touching state: a GetConversation that
+  // resolves after the user switched threads (or folders) would otherwise
+  // replace the new thread with the old one, and later actions (delete,
+  // archive, reply) would target the old thread's messages.
+  function isCurrent(tid: string | null | undefined, fid: string | null | undefined): boolean {
+    return threadId === tid && folderId === fid
+  }
+
   // Lightweight refresh: fetches the conversation but only updates the DOM
   // if something actually changed (new messages, different count, etc.).
   // This avoids the visible flash/re-render when a sync completes with no changes.
@@ -419,7 +430,7 @@
       const updated = await GetConversation(tid, fid)
 
       // Stale guard: user navigated away while we were fetching
-      if (threadId !== tid) return
+      if (!isCurrent(tid, fid)) return
 
       if (!updated?.messages || updated.messages.length === 0) {
         dismissConversation(true)
@@ -475,13 +486,14 @@
       const result = await GetConversation(tid, fid)
 
       // Stale guard: user navigated away while we were fetching
-      if (threadId !== tid) return
+      if (!isCurrent(tid, fid)) return
 
       // A thread with no messages is gone (e.g. just deleted/moved; the
       // backend returns an empty conversation, not null). Showing it renders
       // a blank "(No subject)" pane — dismiss and let the list select the
       // next row instead (#260).
       if (!result?.messages?.length) {
+        loading = false
         dismissConversation(true)
         return
       }
@@ -513,14 +525,18 @@
       }
     } catch (err) {
       console.error('Failed to load conversation:', err)
-      error = $_('viewer.failedToLoad')
-    } finally {
-      loading = false
-      // Scroll to bottom to show the latest message
-      await tick()
-      if (contentContainerRef) {
-        contentContainerRef.scrollTop = contentContainerRef.scrollHeight
-      }
+      // A failed load of a thread the user already left must not show an
+      // error over the thread they're on now.
+      if (isCurrent(tid, fid)) error = $_('viewer.failedToLoad')
+    }
+
+    // Only the load for the current thread may clear its spinner and scroll.
+    if (!isCurrent(tid, fid)) return
+    loading = false
+    // Scroll to bottom to show the latest message
+    await tick()
+    if (contentContainerRef) {
+      contentContainerRef.scrollTop = contentContainerRef.scrollHeight
     }
   }
 
@@ -541,7 +557,11 @@
   // Process S/MIME messages on-view (verify/decrypt fresh each time)
   // Fetch bodies on-demand for messages that don't have them yet
   async function fetchUnfetchedBodies(messages: messageModels.Message[]) {
+    const tid = threadId
+    const fid = folderId
     for (const msg of messages) {
+      // Stop fetching the old thread's bodies once the user navigates away.
+      if (!isCurrent(tid, fid)) return
       if ((msg as any).bodyFetched === false && !msg.bodyHtml && !msg.bodyText) {
         try {
           const updated = await FetchMessageBody(msg.id)
@@ -757,8 +777,11 @@
   // Re-fetch conversation to pick up flag changes (star, read) from external actions
   export async function refreshFlags() {
     if (!threadId || !folderId) return
+    const tid = threadId
+    const fid = folderId
     try {
-      const updated = await GetConversation(threadId, folderId)
+      const updated = await GetConversation(tid, fid)
+      if (!isCurrent(tid, fid)) return
       // Best-effort flag refresh: never replace a shown thread with an empty
       // one (the thread may have just been deleted/moved, #260).
       if (!updated?.messages?.length) return
@@ -913,6 +936,8 @@
     // Toggle based on current state - star if any unstarred, unstar if all starred
     const wasAllStarred = conversation.messages.every(m => m.isStarred)
     const messageIds = conversation.messages.map(m => m.id)
+    const tid = threadId
+    const fid = folderId
 
     try {
       if (wasAllStarred) {
@@ -923,7 +948,8 @@
         await Star(messageIds)
         toasts.success($_('toast.starred'))
       }
-      conversation = await GetConversation(threadId, folderId)
+      const updated = await GetConversation(tid, fid)
+      if (isCurrent(tid, fid)) conversation = updated
       onActionComplete?.()
     } catch (err) {
       console.error('Star toggle failed:', err)

@@ -1046,33 +1046,6 @@ func (s *Store) CountByFolder(folderID string) (int, error) {
 	return count, nil
 }
 
-// DeleteOlderThan deletes messages older than the specified time for an account
-// Returns the number of messages deleted
-func (s *Store) DeleteOlderThan(accountID string, before time.Time) (int, error) {
-	result, err := s.db.Exec(
-		"DELETE FROM messages WHERE account_id = ? AND date < ?",
-		accountID, before,
-	)
-	if err != nil {
-		return 0, fmt.Errorf("failed to delete old messages: %w", err)
-	}
-
-	affected, err := result.RowsAffected()
-	if err != nil {
-		return 0, fmt.Errorf("failed to get affected rows: %w", err)
-	}
-
-	if affected > 0 {
-		s.log.Info().
-			Str("accountID", accountID).
-			Time("before", before).
-			Int64("deleted", affected).
-			Msg("Deleted old messages based on sync period")
-	}
-
-	return int(affected), nil
-}
-
 // GetMessageUIDAndFolder returns the UID and folder_id for a message
 func (s *Store) GetMessageUIDAndFolder(messageID string) (uint32, string, error) {
 	var uidI64 int64
@@ -1177,6 +1150,8 @@ func (s *Store) UpdateBodiesBatch(updates []BodyUpdate) error {
 	}
 	defer stmt.Close()
 
+	failedRows := 0
+	var firstErr error
 	for _, u := range updates {
 		var smimeRawBody interface{}
 		if len(u.SMIMERawBody) > 0 {
@@ -1196,6 +1171,10 @@ func (s *Store) UpdateBodiesBatch(updates []BodyUpdate) error {
 		)
 		if err != nil {
 			s.log.Warn().Err(err).Str("messageID", u.MessageID).Msg("Failed to update body in batch")
+			failedRows++
+			if firstErr == nil {
+				firstErr = err
+			}
 			// Continue with other updates
 		}
 	}
@@ -1204,8 +1183,25 @@ func (s *Store) UpdateBodiesBatch(updates []BodyUpdate) error {
 		return fmt.Errorf("failed to commit transaction: %w", err)
 	}
 
+	if failedRows > 0 {
+		return &PartialBatchError{Failed: failedRows, Total: len(updates), Err: firstErr}
+	}
 	return nil
 }
+
+// PartialBatchError reports that a batch committed but some rows failed. The
+// failed rows keep body_fetched = 0, so body sync picks them up again.
+type PartialBatchError struct {
+	Failed int
+	Total  int
+	Err    error
+}
+
+func (e *PartialBatchError) Error() string {
+	return fmt.Sprintf("%d of %d body updates failed: %v", e.Failed, e.Total, e.Err)
+}
+
+func (e *PartialBatchError) Unwrap() error { return e.Err }
 
 // GetSMIMERawBody returns the raw S/MIME body bytes for a message (for on-view decryption/verification)
 func (s *Store) GetSMIMERawBody(messageID string) ([]byte, error) {
