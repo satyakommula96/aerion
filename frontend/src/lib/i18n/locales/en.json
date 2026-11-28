@@ -988,7 +988,8 @@
     "serverSearching": "Searching server...",
     "notSyncedLocally": "(not synced locally)",
     "serverResultsCapped": "Showing {shown} of {total} results for \"{query}\"",
-    "showAllResults": "Show all {total} results"
+    "showAllResults": "Show all {total} results",
+    "operatorsHint": "Search operators: from:, to:, subject:, has:attachment, is:unread, is:read, is:starred, after:YYYY-MM-DD, before:YYYY-MM-DD, newer_than:7d, older_than:1y. Quote values with spaces, e.g. from:\"Alice Smith\"."
   },
   "responsive": {
     "back": "Back",

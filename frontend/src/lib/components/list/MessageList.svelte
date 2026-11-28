@@ -1565,6 +1565,7 @@
             bind:this={searchInputRef}
             type="text"
             placeholder={$_('messageList.searchMessages')}
+            title={serverSearchMode ? undefined : $_('search.operatorsHint')}
             class="bg-transparent border-none outline-none text-sm py-1.5 w-full min-w-[200px]"
             bind:value={searchQuery}
             oninput={handleSearchInput}
