@@ -11,7 +11,7 @@
 </script>
 
 <script lang="ts">
-  import { onMount, onDestroy, tick, untrack } from 'svelte'
+  import { onMount, onDestroy, tick } from 'svelte'
   import Icon from '@iconify/svelte'
   import ConversationRow from './ConversationRow.svelte'
   import { createVirtualizer } from '@tanstack/svelte-virtual'
@@ -1075,38 +1075,53 @@
     estimateSize: () => ESTIMATED_ROW_HEIGHT[getMessageListDensity()] ?? 88,
     overscan: 8,
   })
-  // Hold one subscription for the component's lifetime. The adapter resets
-  // to its initial options (count 0) whenever its first subscriber arrives;
-  // if that were the template, on the list branch's first render, it would
-  // wipe the count set by the effect below and show an empty list.
-  onDestroy(virtualizer.subscribe(() => {}))
-
-  // setOptions doesn't notify subscribers — the store only emits on scroll,
-  // resize or measurement — so a new count (first load, Load more, folder
-  // switch) would leave the template rendering the old rows (none, on first
-  // load) until the user scrolled. Bump this after every setOptions and read
-  // the rows through it.
+  // Re-render trigger for the virtual rows. The adapter's store emits on
+  // scroll, resize and measurement; setOptions (new count) does not, so the
+  // effect below bumps it too.
   let virtualVersion = $state(0)
+
+  // Hold one subscription for the component's lifetime, made here rather
+  // than via $virtualizer: the adapter resets to its initial options
+  // (count 0) when its first subscriber arrives, and a $store read inside a
+  // $derived subscribes there and writes state, which Svelte forbids
+  // (state_unsafe_mutation) and which broke the list.
+  //
+  // The bump is deferred to a microtask: the virtualizer also notifies from
+  // inside getVirtualItems() (its measurement memo fires when the count or
+  // key function changed), which runs inside the virtualRows $derived, where
+  // writing state is forbidden.
+  let virtualBumpQueued = false
+  function bumpVirtualVersion() {
+    if (virtualBumpQueued) return
+    virtualBumpQueued = true
+    queueMicrotask(() => {
+      virtualBumpQueued = false
+      virtualVersion++
+    })
+  }
+  onDestroy(virtualizer.subscribe(bumpVirtualVersion))
+  // The adapter always hands out the same Virtualizer instance.
+  const virtualizerInstance = get(virtualizer)
 
   $effect(() => {
     const list = conversations
     const density = getMessageListDensity()
-    get(virtualizer).setOptions({
+    virtualizerInstance.setOptions({
       count: list.length,
       getScrollElement: () => listContainerRef,
       estimateSize: () => ESTIMATED_ROW_HEIGHT[density] ?? 88,
       getItemKey: (i: number) => (list[i] ? conversationKey(list[i]) : i),
     })
-    untrack(() => virtualVersion++)
+    bumpVirtualVersion()
   })
 
   const virtualRows = $derived.by(() => {
     void virtualVersion
-    return $virtualizer.getVirtualItems()
+    return virtualizerInstance.getVirtualItems()
   })
   const virtualTotalSize = $derived.by(() => {
     void virtualVersion
-    return $virtualizer.getTotalSize()
+    return virtualizerInstance.getTotalSize()
   })
 
   // Re-measure every row when the density changes; cached sizes are stale.
@@ -1115,13 +1130,13 @@
     const density = getMessageListDensity()
     if (density === lastDensity) return
     lastDensity = density
-    get(virtualizer).measure()
+    virtualizerInstance.measure()
   })
 
   // Svelte action: register a row wrapper for measurement. The virtualizer
   // keeps it measured via ResizeObserver from then on.
   function measureRow(node: HTMLDivElement) {
-    get(virtualizer).measureElement(node)
+    virtualizerInstance.measureElement(node)
   }
 
   // The rendered element for list position `index`, or null if that row is
@@ -1517,7 +1532,7 @@
     if (!isSearchMode) {
       // The row may not be mounted; let the virtualizer bring it into view.
       // (Smooth scrolling isn't supported with dynamically measured rows.)
-      get(virtualizer).scrollToIndex(index, { align: 'auto' })
+      virtualizerInstance.scrollToIndex(index, { align: 'auto' })
       return
     }
 
