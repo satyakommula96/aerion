@@ -616,6 +616,10 @@ func (a *App) moveMessagesToIMAP(messages []*message.Message, sourceFolderID str
 	a.noteOwnExpunge(accountID)
 	defer a.noteOwnExpunge(accountID)
 
+	// withIMAPRetry replays the whole closure on a connection error. Once COPY
+	// has succeeded, a drop during STORE/EXPUNGE must not COPY again on the
+	// retry, or the destination gets duplicates.
+	copied := false
 	err = a.withIMAPRetry(accountID, func(conn *imap.Client) error {
 		// Select source mailbox
 		log.Debug().Str("mailbox", sourceFolder.Path).Msg("Selecting source mailbox")
@@ -624,11 +628,12 @@ func (a *App) moveMessagesToIMAP(messages []*message.Message, sourceFolderID str
 		}
 
 		// COPY only the messages that need a real move (not label-removal-only)
-		if len(moveUIDs) > 0 {
+		if len(moveUIDs) > 0 && !copied {
 			log.Debug().Str("destMailbox", destFolder.Path).Int("count", len(moveUIDs)).Msg("Copying messages to destination")
 			if _, err := conn.CopyMessages(moveUIDs, destFolder.Path); err != nil {
 				return fmt.Errorf("failed to copy messages: %w", err)
 			}
+			copied = true
 			log.Debug().Msg("Messages copied successfully")
 		}
 
@@ -810,11 +815,14 @@ func (a *App) copyMessagesAcrossAccounts(messages []*message.Message, destFolder
 		Int("count", len(messages)).
 		Msg("Starting cross-account append")
 
+	// A retry after a connection error resumes after the last successful
+	// APPEND instead of re-appending (and duplicating) the earlier messages.
+	appended := 0
 	return a.withIMAPRetry(destFolder.AccountID, func(conn *imap.Client) error {
 		if _, err := conn.SelectMailbox(a.ctx, destFolder.Path); err != nil {
 			return fmt.Errorf("failed to select destination mailbox: %w", err)
 		}
-		for _, m := range messages {
+		for _, m := range messages[appended:] {
 			raw, err := a.syncEngine.FetchRawMessage(a.ctx, m.AccountID, m.FolderID, m.UID)
 			if err != nil {
 				return fmt.Errorf("failed to fetch raw message from source: %w", err)
@@ -822,6 +830,7 @@ func (a *App) copyMessagesAcrossAccounts(messages []*message.Message, destFolder
 			if _, err := conn.AppendMessage(destFolder.Path, flagsForAppend(m), m.Date, raw); err != nil {
 				return fmt.Errorf("failed to append to destination: %w", err)
 			}
+			appended++
 		}
 		log.Info().
 			Str("destFolder", destFolder.Path).
