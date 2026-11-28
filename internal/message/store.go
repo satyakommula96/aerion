@@ -1150,6 +1150,8 @@ func (s *Store) UpdateBodiesBatch(updates []BodyUpdate) error {
 	}
 	defer stmt.Close()
 
+	failedRows := 0
+	var firstErr error
 	for _, u := range updates {
 		var smimeRawBody interface{}
 		if len(u.SMIMERawBody) > 0 {
@@ -1169,6 +1171,10 @@ func (s *Store) UpdateBodiesBatch(updates []BodyUpdate) error {
 		)
 		if err != nil {
 			s.log.Warn().Err(err).Str("messageID", u.MessageID).Msg("Failed to update body in batch")
+			failedRows++
+			if firstErr == nil {
+				firstErr = err
+			}
 			// Continue with other updates
 		}
 	}
@@ -1177,8 +1183,25 @@ func (s *Store) UpdateBodiesBatch(updates []BodyUpdate) error {
 		return fmt.Errorf("failed to commit transaction: %w", err)
 	}
 
+	if failedRows > 0 {
+		return &PartialBatchError{Failed: failedRows, Total: len(updates), Err: firstErr}
+	}
 	return nil
 }
+
+// PartialBatchError reports that a batch committed but some rows failed. The
+// failed rows keep body_fetched = 0, so body sync picks them up again.
+type PartialBatchError struct {
+	Failed int
+	Total  int
+	Err    error
+}
+
+func (e *PartialBatchError) Error() string {
+	return fmt.Sprintf("%d of %d body updates failed: %v", e.Failed, e.Total, e.Err)
+}
+
+func (e *PartialBatchError) Unwrap() error { return e.Err }
 
 // GetSMIMERawBody returns the raw S/MIME body bytes for a message (for on-view decryption/verification)
 func (s *Store) GetSMIMERawBody(messageID string) ([]byte, error) {

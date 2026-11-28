@@ -3,6 +3,7 @@ package sync
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"time"
@@ -576,11 +577,13 @@ func (e *Engine) FetchBodiesInBackground(ctx context.Context, accountID, folderI
 			// Apply database updates - MUST complete before querying next batch
 			if len(result.bodyUpdates) > 0 {
 				e.log.Debug().Int("count", len(result.bodyUpdates)).Msg("Applying batch DB update")
-				if err := e.messageStore.UpdateBodiesBatch(result.bodyUpdates); err != nil {
+				err := e.messageStore.UpdateBodiesBatch(result.bodyUpdates)
+				saved, bad := bodyUpdateCounts(err, result.fetchedCount)
+				fetched += saved
+				failed += bad
+				if err != nil {
 					e.log.Warn().Err(err).Msg("Failed to batch update bodies")
-					failed += result.fetchedCount
 				} else {
-					fetched += result.fetchedCount
 					e.log.Debug().Int("fetched", fetched).Int("total", totalWithoutBody).Msg("DB update successful")
 				}
 			} else {
@@ -832,11 +835,12 @@ func (e *Engine) FetchBodiesInBackground(ctx context.Context, accountID, folderI
 		e.markUnresolvedAsFailed(result.requestedIDs, result.bodyUpdates, result.sizes)
 
 		if len(result.bodyUpdates) > 0 {
-			if err := e.messageStore.UpdateBodiesBatch(result.bodyUpdates); err != nil {
+			err := e.messageStore.UpdateBodiesBatch(result.bodyUpdates)
+			saved, bad := bodyUpdateCounts(err, result.fetchedCount)
+			fetched += saved
+			failed += bad
+			if err != nil {
 				e.log.Warn().Err(err).Msg("Failed to batch update bodies (final)")
-				failed += result.fetchedCount
-			} else {
-				fetched += result.fetchedCount
 			}
 		}
 		if len(result.attachments) > 0 {
@@ -996,4 +1000,19 @@ func (e *Engine) buildMessageFromStreamedData(accountID, folderID string, uid im
 	}
 
 	return m
+}
+
+// bodyUpdateCounts splits a batch's fetched count into saved and failed
+// given UpdateBodiesBatch's result: a partial failure committed the other
+// rows, so only its failed rows count as failed.
+func bodyUpdateCounts(err error, fetchedCount int) (saved, failed int) {
+	if err == nil {
+		return fetchedCount, 0
+	}
+	var partial *message.PartialBatchError
+	if errors.As(err, &partial) {
+		failed = min(partial.Failed, fetchedCount)
+		return fetchedCount - failed, failed
+	}
+	return 0, fetchedCount
 }
