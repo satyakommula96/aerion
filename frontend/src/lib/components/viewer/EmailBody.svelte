@@ -23,9 +23,12 @@
     darken?: boolean
     /** Hide quoted earlier messages (chat-style view). */
     hideQuoted?: boolean
+    /** Let the surrounding chat bubble show through (light theme only:
+     *  email HTML assumes dark text on a light background). */
+    transparent?: boolean
   }
 
-  let { messageId, accountId: _accountId, bodyHtml = '', bodyText = '', fromEmail = '', onCompose, onImagesLoaded, encryptedInlineAttachments, darken = false, hideQuoted = false }: Props = $props()
+  let { messageId, accountId: _accountId, bodyHtml = '', bodyText = '', fromEmail = '', onCompose, onImagesLoaded, encryptedInlineAttachments, darken = false, hideQuoted = false, transparent = false }: Props = $props()
 
   // State for remote image handling
   let imagesBlocked = $state(true)
@@ -57,6 +60,7 @@
   // via getThemeMode() so the iframe outer color updates when user switches.
   let iframeOuterBg = $derived.by(() => {
     void getThemeMode()
+    if (transparent && !darken) return 'transparent'
     return darken ? getChromeBgHsl() : 'white'
   })
 
@@ -170,7 +174,7 @@
     return 0
   }
 
-  function buildIframeContent(html: string, applyDarken: boolean, applyHideQuoted: boolean): string {
+  function buildIframeContent(html: string, applyDarken: boolean, applyHideQuoted: boolean, applyTransparent: boolean): string {
     const processedHtml = processHtml(html, imagesBlocked)
     const imgSrc = imagesBlocked ? "'self' data:" : '* data:'
 
@@ -386,6 +390,7 @@
     /* Only apply defaults to elements without inline styles */
     blockquote:not([style]) { margin: 0.5em 0; padding-left: 1em; border-left: 3px solid #e5e7eb; color: #6b7280; }
     ${applyHideQuoted ? HIDE_QUOTED_CSS : ''}
+    ${applyTransparent && !applyDarken ? 'html, body { background-color: transparent !important; } body { padding: 4px 2px; }' : ''}
     pre:not([style]) { background: #f3f4f6; padding: 0.5em; border-radius: 4px; overflow-x: auto; }
     /* Remove table/td defaults that conflict with email layouts */
   </sty` + `le>
@@ -648,9 +653,10 @@ ${processedHtml}
     void getThemeMode() // rebuild when theme changes so dark-mail invert re-derives
     const applyDarken = darken
     const applyHideQuoted = hideQuoted
+    const applyTransparent = transparent
 
     if (iframeElement && html) {
-      const content = buildIframeContent(html, applyDarken, applyHideQuoted)
+      const content = buildIframeContent(html, applyDarken, applyHideQuoted, applyTransparent)
       iframeElement.srcdoc = content
       iframeReady = false
       lastSentMessageId = null
@@ -793,7 +799,7 @@ ${processedHtml}
     ></iframe>
   {:else if bodyText}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="whitespace-pre-wrap font-sans text-sm text-foreground bg-muted/30 rounded-md p-4"
+    <div class="whitespace-pre-wrap font-sans text-sm text-foreground {transparent ? 'py-1' : 'bg-muted/30 rounded-md p-4'}"
       onkeydown={(e) => { if (e.key === 'Enter') { const link = (e.target as HTMLElement).closest('a'); if (link?.href) { e.preventDefault(); handleLinkClick(link.href) } } }}
       onclick={(e) => {
         const link = (e.target as HTMLElement).closest('a')
