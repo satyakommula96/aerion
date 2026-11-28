@@ -11,9 +11,11 @@
 </script>
 
 <script lang="ts">
-  import { onMount, onDestroy } from 'svelte'
+  import { onMount, onDestroy, tick } from 'svelte'
   import Icon from '@iconify/svelte'
   import ConversationRow from './ConversationRow.svelte'
+  import { createVirtualizer } from '@tanstack/svelte-virtual'
+  import { get } from 'svelte/store'
   import { DropdownMenu } from 'bits-ui'
   import { cn } from '$lib/utils'
   import { Button } from '$lib/components/ui/button'
@@ -1054,6 +1056,67 @@
   // Reference to the list container for scrolling
   let listContainerRef = $state<HTMLDivElement | null>(null)
 
+  // ---------------------------------------------------------------------------
+  // Virtualized folder list. Only the rows in (and just around) the viewport
+  // are mounted, so memory and DOM size stay flat however many pages are
+  // loaded. Heights are measured per row (density, snippet and tags vary);
+  // the estimates only size the scrollbar until rows are measured.
+  // Search results are paged and short, so they render without it.
+  // ---------------------------------------------------------------------------
+  const ESTIMATED_ROW_HEIGHT: Record<string, number> = { micro: 44, compact: 68, standard: 88, large: 104 }
+
+  function conversationKey(conv: any): string {
+    return conv.threadId + '-' + (conv.accountId || accountId || '')
+  }
+
+  const virtualizer = createVirtualizer<HTMLDivElement, HTMLDivElement>({
+    count: 0,
+    getScrollElement: () => listContainerRef,
+    estimateSize: () => ESTIMATED_ROW_HEIGHT[getMessageListDensity()] ?? 88,
+    overscan: 8,
+  })
+  // Hold one subscription for the component's lifetime. The adapter resets
+  // to its initial options (count 0) whenever its first subscriber arrives;
+  // if that were the template, on the list branch's first render, it would
+  // wipe the count set by the effect below and show an empty list.
+  onDestroy(virtualizer.subscribe(() => {}))
+
+  $effect(() => {
+    const list = conversations
+    const density = getMessageListDensity()
+    get(virtualizer).setOptions({
+      count: list.length,
+      getScrollElement: () => listContainerRef,
+      estimateSize: () => ESTIMATED_ROW_HEIGHT[density] ?? 88,
+      getItemKey: (i: number) => (list[i] ? conversationKey(list[i]) : i),
+    })
+  })
+
+  // Re-measure every row when the density changes; cached sizes are stale.
+  let lastDensity = getMessageListDensity()
+  $effect(() => {
+    const density = getMessageListDensity()
+    if (density === lastDensity) return
+    lastDensity = density
+    get(virtualizer).measure()
+  })
+
+  // Svelte action: register a row wrapper for measurement. The virtualizer
+  // keeps it measured via ResizeObserver from then on.
+  function measureRow(node: HTMLDivElement) {
+    get(virtualizer).measureElement(node)
+  }
+
+  // The rendered element for list position `index`, or null if that row is
+  // not mounted (virtualized out of view).
+  function rowElementAt(index: number): HTMLElement | null {
+    if (!listContainerRef || index < 0) return null
+    if (!isSearchMode) {
+      return listContainerRef.querySelector(`[data-index="${index}"] [data-conversation-row]`)
+    }
+    return (listContainerRef.querySelectorAll('[data-conversation-row]')[index] as HTMLElement | undefined) ?? null
+  }
+
   // Reference to the "Load more" button for keyboard navigation
   let loadMoreButtonRef = $state<HTMLButtonElement | null>(null)
 
@@ -1297,12 +1360,18 @@
   }
 
   // Open context menu for the currently selected conversation row
-  export function openContextMenu() {
+  export async function openContextMenu() {
     if (!selectedThreadId || !listContainerRef) return
     const index = activeList.findIndex(c => c.threadId === selectedThreadId)
     if (index < 0) return
-    const rows = listContainerRef.querySelectorAll('[data-conversation-row]')
-    const row = rows[index] as HTMLElement | undefined
+    let row = rowElementAt(index)
+    if (!row) {
+      // Virtualized out of view: bring it in, then wait for it to mount.
+      scrollToIndex(index)
+      await tick()
+      await new Promise(requestAnimationFrame)
+      row = rowElementAt(index)
+    }
     if (!row) return
     const rect = row.getBoundingClientRect()
     row.dispatchEvent(new MouseEvent('contextmenu', {
@@ -1426,10 +1495,16 @@
 
   // Scroll to a specific index in the list
   function scrollToIndex(index: number) {
-    if (!listContainerRef) return
+    if (!listContainerRef || index < 0) return
 
-    const rows = listContainerRef.querySelectorAll('[data-conversation-row]')
-    const row = rows[index] as HTMLElement | undefined
+    if (!isSearchMode) {
+      // The row may not be mounted; let the virtualizer bring it into view.
+      // (Smooth scrolling isn't supported with dynamically measured rows.)
+      get(virtualizer).scrollToIndex(index, { align: 'auto' })
+      return
+    }
+
+    const row = rowElementAt(index)
     if (row) {
       row.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
     }
@@ -1854,34 +1929,47 @@
         </button>
       </div>
     {:else}
-      {#each conversations as conv, index (conv.threadId + '-' + (conv.accountId || accountId || ''))}
-        {@const convAccountId = (conv as any).accountId || accountId}
-        {@const convFolderId = (conv as any).folderId || folderId}
-        {@const convAccountColor = (conv as any).accountColor || ''}
-        {@const convAccountName = (conv as any).accountName || ''}
-        <ConversationRow
-          bind:this={rowRefs[conv.threadId]}
-          conversation={conv}
-          density={getMessageListDensity()}
-          selected={selectedThreadId === conv.threadId}
-          checked={checkedThreadIds.has(conv.threadId)}
-          accountId={isUnifiedView ? convAccountId : accountId!}
-          folderId={isUnifiedView ? convFolderId : folderId!}
-          {folderType}
-          {selectedMessageIds}
-          selectedIsStarred={!selectedHasUnstarred}
-          selectedIsRead={!selectedHasUnread}
-          showAccountIndicator={isUnifiedView}
-          accountColor={convAccountColor}
-          accountName={convAccountName}
-          onSelect={(e) => selectConversation(conv.threadId, index, e)}
-          onCheck={(checked, e) => handleCheck(conv.threadId, checked, index, e)}
-          onClearSelection={clearSelection}
-          onActionComplete={handleActionComplete}
-          {onReply}
-          onDelete={(ids) => requestDelete(ids)}
-        />
-      {/each}
+      <div class="relative w-full" style="height: {$virtualizer.getTotalSize()}px">
+        {#each $virtualizer.getVirtualItems() as row (row.key)}
+          {@const conv = conversations[row.index]}
+          {@const index = row.index}
+          {#if conv}
+          {@const convAccountId = (conv as any).accountId || accountId}
+          {@const convFolderId = (conv as any).folderId || folderId}
+          {@const convAccountColor = (conv as any).accountColor || ''}
+          {@const convAccountName = (conv as any).accountName || ''}
+          <div
+            class="absolute top-0 left-0 w-full"
+            style="transform: translateY({row.start}px)"
+            data-index={row.index}
+            use:measureRow
+          >
+            <ConversationRow
+              bind:this={rowRefs[conv.threadId]}
+              conversation={conv}
+              density={getMessageListDensity()}
+              selected={selectedThreadId === conv.threadId}
+              checked={checkedThreadIds.has(conv.threadId)}
+              accountId={isUnifiedView ? convAccountId : accountId!}
+              folderId={isUnifiedView ? convFolderId : folderId!}
+              {folderType}
+              {selectedMessageIds}
+              selectedIsStarred={!selectedHasUnstarred}
+              selectedIsRead={!selectedHasUnread}
+              showAccountIndicator={isUnifiedView}
+              accountColor={convAccountColor}
+              accountName={convAccountName}
+              onSelect={(e) => selectConversation(conv.threadId, index, e)}
+              onCheck={(checked, e) => handleCheck(conv.threadId, checked, index, e)}
+              onClearSelection={clearSelection}
+              onActionComplete={handleActionComplete}
+              {onReply}
+              onDelete={(ids) => requestDelete(ids)}
+            />
+          </div>
+          {/if}
+        {/each}
+      </div>
 
       <!-- Load more button for pagination -->
       {#if conversations.length < totalCount}
