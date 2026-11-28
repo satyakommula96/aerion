@@ -3,6 +3,7 @@ package imap
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"net"
 	"strconv"
@@ -209,13 +210,21 @@ func (ic *IdleConnection) run(ctx context.Context) {
 			}
 		}
 
-		// Reset backoff on successful connection
-		backoff = ic.config.ReconnectBackoff
+		// Connected: reset the connect-failure count. The backoff is only
+		// reset once an IDLE cycle proves healthy (below) — resetting it here
+		// meant a server that accepts login but rejects or drops IDLE got an
+		// immediate re-login on every failure, a tight login loop that can
+		// trip provider rate limits or lockouts.
 		attempts = 0
 
 		// Run IDLE cycle
-		if err := ic.idleCycle(ctx); err != nil {
-			ic.log.Warn().Err(err).Msg("IDLE cycle failed")
+		cycleStart := time.Now()
+		err := ic.idleCycle(ctx)
+		if err == nil || time.Since(cycleStart) >= healthyIdleCycle {
+			backoff = ic.config.ReconnectBackoff
+		}
+		if err != nil {
+			ic.log.Warn().Err(err).Dur("backoff", backoff).Msg("IDLE cycle failed")
 			// Close the connection so we reconnect on next iteration
 			ic.mu.Lock()
 			if ic.client != nil {
@@ -223,6 +232,15 @@ func (ic *IdleConnection) run(ctx context.Context) {
 				ic.client = nil
 			}
 			ic.mu.Unlock()
+
+			select {
+			case <-time.After(backoff):
+				backoff = min(backoff*2, ic.config.MaxReconnectBackoff)
+			case <-ctx.Done():
+				return
+			case <-ic.stopCh:
+				return
+			}
 		}
 	}
 }
@@ -457,10 +475,22 @@ func (ic *IdleConnection) idleCycle(ctx context.Context) error {
 	timer := time.NewTimer(ic.config.IdleTimeout)
 	defer timer.Stop()
 
-	// Wait for timeout or stop signal
+	// IdleCommand.Wait returns once IDLE ends — including when the server
+	// drops the connection. Without watching it, a disconnect went unnoticed
+	// until IdleTimeout (10 min) and push mail was silently missed meanwhile.
+	idleDone := make(chan error, 1)
+	go func() { idleDone <- idleCmd.Wait() }()
+
+	// Wait for timeout, stop signal, or the IDLE ending on its own
 	// Note: Unilateral data (EXISTS, EXPUNGE) is handled by the UnilateralDataHandler
 	// we set up when creating the client
 	select {
+	case err := <-idleDone:
+		if err == nil {
+			err = errors.New("server ended IDLE")
+		}
+		return fmt.Errorf("IDLE ended unexpectedly: %w", err)
+
 	case <-ctx.Done():
 		ic.log.Debug().Msg("Context cancelled during IDLE")
 		idleCmd.Close()
@@ -480,6 +510,11 @@ func (ic *IdleConnection) idleCycle(ctx context.Context) error {
 		return nil
 	}
 }
+
+// healthyIdleCycle is how long an IDLE cycle must run before its failure is
+// treated as an ordinary drop (retry after the base backoff) rather than part
+// of a fast-failure streak that keeps growing the backoff.
+const healthyIdleCycle = time.Minute
 
 // IdleManager manages IDLE connections for multiple accounts
 type IdleManager struct {
