@@ -16,6 +16,7 @@ import {settings} from '../models';
 import {pgp} from '../models';
 import {smime} from '../models';
 import {appstate} from '../models';
+import {email} from '../models';
 import {sync} from '../models';
 import {draft} from '../models';
 
@@ -116,6 +117,8 @@ export function CancelContactSourceOAuthFlow():Promise<void>;
 export function CancelFolderSync(arg1:string,arg2:string):Promise<void>;
 
 export function CancelOAuthFlow():Promise<void>;
+
+export function CancelQueuedSend(arg1:string):Promise<app.QueuedSendResult>;
 
 export function CheckRecipientCerts(arg1:Array<string>):Promise<Record<string, boolean>>;
 
@@ -228,6 +231,8 @@ export function GetAttachments(arg1:string):Promise<Array<message.Attachment>>;
 export function GetAutoDetectedFolders(arg1:string):Promise<Record<string, string>>;
 
 export function GetAutostart():Promise<boolean>;
+
+export function GetChatView():Promise<boolean>;
 
 export function GetComposerFormat():Promise<string>;
 
@@ -385,11 +390,15 @@ export function GetUIState():Promise<appstate.UIState>;
 
 export function GetUndoDescription():Promise<string>;
 
+export function GetUndoSendSeconds():Promise<number>;
+
 export function GetUnifiedInboxConversations(arg1:number,arg2:number,arg3:string,arg4:string):Promise<Array<message.Conversation>>;
 
 export function GetUnifiedInboxCount(arg1:string):Promise<number>;
 
 export function GetUnifiedInboxUnreadCount():Promise<number>;
+
+export function GetUnsubscribeInfo(arg1:string):Promise<email.UnsubscribeInfo>;
 
 export function HasPGPKey(arg1:string):Promise<boolean>;
 
@@ -509,6 +518,8 @@ export function ProcessPGPMessage(arg1:string):Promise<app.PGPViewResult>;
 
 export function ProcessSMIMEMessage(arg1:string):Promise<app.SMIMEViewResult>;
 
+export function QueueSend(arg1:string,arg2:smtp.ComposeMessage,arg3:string):Promise<string>;
+
 export function QuitApp():Promise<void>;
 
 export function ReadFileAsAttachment(arg1:string):Promise<app.ComposerAttachment>;
@@ -569,6 +580,8 @@ export function SetAlwaysShowMessageCheckbox(arg1:boolean):Promise<void>;
 
 export function SetAutostart(arg1:boolean):Promise<void>;
 
+export function SetChatView(arg1:boolean):Promise<void>;
+
 export function SetComposerFormat(arg1:string):Promise<void>;
 
 export function SetComposerMode(arg1:string):Promise<void>;
@@ -599,6 +612,8 @@ export function SetMailtoMode(arg1:string):Promise<void>;
 
 export function SetMarkAsReadDelay(arg1:number):Promise<void>;
 
+export function SetMessageFlag(arg1:Array<string>,arg2:string,arg3:boolean):Promise<void>;
+
 export function SetMessageListDensity(arg1:string):Promise<void>;
 
 export function SetMessageListSortOrder(arg1:string):Promise<void>;
@@ -616,6 +631,8 @@ export function SetPGPEncryptPolicy(arg1:string,arg2:string):Promise<void>;
 export function SetPGPSignPolicy(arg1:string,arg2:string):Promise<void>;
 
 export function SetReadReceiptResponsePolicy(arg1:string):Promise<void>;
+
+export function SetReadWithUndo(arg1:Array<string>,arg2:boolean):Promise<string>;
 
 export function SetRunBackground(arg1:boolean):Promise<void>;
 
@@ -635,11 +652,15 @@ export function SetSpellcheckEnabled(arg1:boolean):Promise<void>;
 
 export function SetSpellcheckLanguages(arg1:Array<string>):Promise<void>;
 
+export function SetStarredWithUndo(arg1:Array<string>,arg2:boolean):Promise<string>;
+
 export function SetStartHidden(arg1:boolean):Promise<void>;
 
 export function SetTermsAccepted(arg1:boolean):Promise<void>;
 
 export function SetThemeMode(arg1:string):Promise<void>;
+
+export function SetUndoSendSeconds(arg1:number):Promise<void>;
 
 export function ShowWindow():Promise<void>;
 
@@ -679,7 +700,11 @@ export function Trash(arg1:Array<string>):Promise<boolean>;
 
 export function Undo():Promise<string>;
 
+export function UndoByID(arg1:string):Promise<string>;
+
 export function Unstar(arg1:Array<string>):Promise<void>;
+
+export function Unsubscribe(arg1:string):Promise<string>;
 
 export function UnsubscribeFolder(arg1:string,arg2:string):Promise<void>;
 

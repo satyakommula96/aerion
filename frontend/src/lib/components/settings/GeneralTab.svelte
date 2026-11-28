@@ -32,6 +32,7 @@
     showMessageListProfilePics: boolean
     alwaysShowMessageCheckbox: boolean
     showViewerCircles: boolean
+    chatView: boolean
     darkMailContent: boolean
     darkComposerBody: boolean
   }
@@ -60,6 +61,7 @@
     showMessageListProfilePics = $bindable(),
     alwaysShowMessageCheckbox = $bindable(),
     showViewerCircles = $bindable(),
+    chatView = $bindable(),
     darkMailContent = $bindable(),
     darkComposerBody = $bindable(),
   }: Props = $props()
@@ -341,6 +343,22 @@
         <Switch
           id="show-viewer-circles"
           bind:checked={showViewerCircles}
+        />
+      </div>
+    </div>
+
+    <!-- Chat-style conversation view -->
+    <div class="space-y-2">
+      <div class="flex items-center justify-between">
+        <div>
+          <Label for="chat-view">{$_('settingsGeneral.chatView')}</Label>
+          <p class="text-xs text-muted-foreground">
+            {$_('settingsGeneral.chatViewHelp')}
+          </p>
+        </div>
+        <Switch
+          id="chat-view"
+          bind:checked={chatView}
         />
       </div>
     </div>

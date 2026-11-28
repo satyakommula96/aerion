@@ -8,10 +8,8 @@
   } from '$lib/components/ui/context-menu'
   import {
     GetAccounts,
-    MarkAsRead,
-    MarkAsUnread,
-    Star,
-    Unstar,
+    SetReadWithUndo,
+    SetStarredWithUndo,
     Archive,
     Trash,
     MarkAsSpam,
@@ -24,6 +22,7 @@
   // @ts-ignore - wailsjs path
   import { account } from '../../../../wailsjs/go/models'
   import { toasts } from '$lib/stores/toast'
+  import { undoToastActions } from '$lib/utils/undoToast'
   import { ConfirmDialog } from '$lib/components/ui/confirm-dialog'
   import FolderPickerDialog from './FolderPickerDialog.svelte'
   import type { Snippet } from 'svelte'
@@ -207,13 +206,8 @@
 
   async function handleToggleStar() {
     try {
-      if (isStarred) {
-        await Unstar(messageIds)
-        toasts.success($_('toast.starRemoved'))
-      } else {
-        await Star(messageIds)
-        toasts.success($_('toast.starred'))
-      }
+      const undoId = await SetStarredWithUndo(messageIds, !isStarred)
+      toasts.success($_(isStarred ? 'toast.starRemoved' : 'toast.starred'), undoToastActions(undoId, { onUndone: () => onActionComplete?.() }))
       onActionComplete?.()
     } catch (err) {
       console.error('Star toggle failed:', err)
@@ -223,13 +217,8 @@
 
   async function handleToggleRead() {
     try {
-      if (isRead) {
-        await MarkAsUnread(messageIds)
-        toasts.success($_('toast.markedAsUnread'))
-      } else {
-        await MarkAsRead(messageIds)
-        toasts.success($_('toast.markedAsRead'))
-      }
+      const undoId = await SetReadWithUndo(messageIds, !isRead)
+      toasts.success($_(isRead ? 'toast.markedAsUnread' : 'toast.markedAsRead'), undoToastActions(undoId, { onUndone: () => onActionComplete?.() }))
       onActionComplete?.()
     } catch (err) {
       console.error('Read status toggle failed:', err)

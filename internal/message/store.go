@@ -2345,22 +2345,22 @@ func (s *Store) GetByIDs(ids []string) ([]*Message, error) {
 // SearchConversations searches for conversations in a folder using FTS5
 // Returns conversations with highlighted text and the total count
 func (s *Store) SearchConversations(folderID, query string, offset, limit int, filter string) ([]*ConversationSearchResult, int, error) {
-	if query == "" {
+	// Split operators (from:, has:attachment, before:, ...) from free text;
+	// free text goes to FTS5, operators become SQL conditions.
+	sq := parseSearchQuery(query, time.Now())
+	if sq.empty() {
 		return nil, 0, nil
 	}
-
-	// Prepare the FTS query - escape special characters and add prefix matching
-	ftsQuery := prepareFTSQuery(query)
+	where, whereArgs := sq.where()
 
 	// First, get the total count
 	countQuery := `
 		SELECT COUNT(DISTINCT COALESCE(m.thread_id, m.id))
-		FROM messages m
-		JOIN messages_fts fts ON m.rowid = fts.rowid
-		WHERE m.folder_id = ? AND messages_fts MATCH ?
+		FROM messages m` + sq.ftsJoin() + `
+		WHERE m.folder_id = ? AND ` + where + `
 	` + filterWhereClause(filter, "m.")
 	var totalCount int
-	err := s.db.QueryRow(countQuery, folderID, ftsQuery).Scan(&totalCount)
+	err := s.db.QueryRow(countQuery, append([]any{folderID}, whereArgs...)...).Scan(&totalCount)
 	if err != nil {
 		return nil, 0, fmt.Errorf("failed to count search results: %w", err)
 	}
@@ -2392,16 +2392,16 @@ func (s *Store) SearchConversations(folderID, query string, offset, limit int, f
 			GROUP_CONCAT(m.id) as message_ids,
 			MAX(CASE WHEN m.smime_encrypted = 1 OR m.pgp_encrypted = 1 THEN 1 ELSE 0 END) as is_encrypted,
 			json_group_array(json_object('name', m.from_name, 'email', m.from_email, 'date', m.date, 'snippet', m.snippet)) as participants_json
-		FROM messages m
-		JOIN messages_fts fts ON m.rowid = fts.rowid
-		WHERE m.folder_id = ? AND messages_fts MATCH ?
+		FROM messages m` + sq.ftsJoin() + `
+		WHERE m.folder_id = ? AND ` + where + `
 		GROUP BY COALESCE(m.thread_id, m.id)` +
 		filterHavingClause(filter, "m.") + `
 		ORDER BY latest_date DESC
 		LIMIT ? OFFSET ?
 	`
 
-	rows, err := s.db.Query(searchQuery, folderID, ftsQuery, limit, offset)
+	args := append([]any{folderID}, whereArgs...)
+	rows, err := s.db.Query(searchQuery, append(args, limit, offset)...)
 	if err != nil {
 		return nil, 0, fmt.Errorf("failed to search conversations: %w", err)
 	}
@@ -2459,10 +2459,10 @@ func (s *Store) SearchConversations(folderID, query string, offset, limit int, f
 		}
 
 		// Apply highlighting to displayable fields
-		c.HighlightedSubject = highlightMatches(c.Subject, query)
-		c.HighlightedSnippet = highlightMatches(c.Snippet, query)
+		c.HighlightedSubject = highlightMatches(c.Subject, sq.highlight)
+		c.HighlightedSnippet = highlightMatches(c.Snippet, sq.highlight)
 		if fromName.Valid {
-			c.HighlightedFromName = highlightMatches(fromName.String, query)
+			c.HighlightedFromName = highlightMatches(fromName.String, sq.highlight)
 		}
 
 		results = append(results, c)
@@ -2473,23 +2473,22 @@ func (s *Store) SearchConversations(folderID, query string, offset, limit int, f
 
 // SearchConversationsUnifiedInbox searches across all inbox folders for all accounts
 func (s *Store) SearchConversationsUnifiedInbox(query string, offset, limit int, filter string) ([]*ConversationSearchResult, int, error) {
-	if query == "" {
+	sq := parseSearchQuery(query, time.Now())
+	if sq.empty() {
 		return nil, 0, nil
 	}
-
-	ftsQuery := prepareFTSQuery(query)
+	where, whereArgs := sq.where()
 
 	// Count total results across all inbox folders
 	countQuery := `
 		SELECT COUNT(DISTINCT COALESCE(m.thread_id, m.id) || '-' || a.id)
-		FROM messages m
-		JOIN messages_fts fts ON m.rowid = fts.rowid
+		FROM messages m` + sq.ftsJoin() + `
 		INNER JOIN folders f ON m.folder_id = f.id AND f.folder_type = 'inbox'
 		INNER JOIN accounts a ON f.account_id = a.id AND a.enabled = 1
-		WHERE messages_fts MATCH ?
+		WHERE ` + where + `
 	` + filterWhereClause(filter, "m.")
 	var totalCount int
-	err := s.db.QueryRow(countQuery, ftsQuery).Scan(&totalCount)
+	err := s.db.QueryRow(countQuery, whereArgs...).Scan(&totalCount)
 	if err != nil {
 		return nil, 0, fmt.Errorf("failed to count unified search results: %w", err)
 	}
@@ -2519,18 +2518,17 @@ func (s *Store) SearchConversationsUnifiedInbox(query string, offset, limit int,
 			f.name as folder_name,
 			f.folder_type as folder_type,
 			json_group_array(json_object('name', m.from_name, 'email', m.from_email, 'date', m.date, 'snippet', m.snippet)) as participants_json
-		FROM messages m
-		JOIN messages_fts fts ON m.rowid = fts.rowid
+		FROM messages m` + sq.ftsJoin() + `
 		INNER JOIN folders f ON m.folder_id = f.id AND f.folder_type = 'inbox'
 		INNER JOIN accounts a ON f.account_id = a.id AND a.enabled = 1
-		WHERE messages_fts MATCH ?
+		WHERE ` + where + `
 		GROUP BY COALESCE(m.thread_id, m.id), a.id` +
 		filterHavingClause(filter, "m.") + `
 		ORDER BY latest_date DESC
 		LIMIT ? OFFSET ?
 	`
 
-	rows, err := s.db.Query(searchQuery, ftsQuery, limit, offset)
+	rows, err := s.db.Query(searchQuery, append(whereArgs, limit, offset)...)
 	if err != nil {
 		return nil, 0, fmt.Errorf("failed to search unified inbox: %w", err)
 	}
@@ -2590,10 +2588,10 @@ func (s *Store) SearchConversationsUnifiedInbox(query string, offset, limit int,
 		}
 
 		// Apply highlighting
-		c.HighlightedSubject = highlightMatches(c.Subject, query)
-		c.HighlightedSnippet = highlightMatches(c.Snippet, query)
+		c.HighlightedSubject = highlightMatches(c.Subject, sq.highlight)
+		c.HighlightedSnippet = highlightMatches(c.Snippet, sq.highlight)
 		if fromName.Valid {
-			c.HighlightedFromName = highlightMatches(fromName.String, query)
+			c.HighlightedFromName = highlightMatches(fromName.String, sq.highlight)
 		}
 
 		results = append(results, c)

@@ -23,6 +23,7 @@
   import * as AlertDialog from '$lib/components/ui/alert-dialog'
   import { accountStore } from '$lib/stores/accounts.svelte'
   import { addToast } from '$lib/stores/toast'
+  import { undoToastActions } from '$lib/utils/undoToast'
   import { loadSettings, getThemeMode, getShowTitleBar, getNativeTitleBar, getComposerMode, getMailtoMode } from '$lib/stores/settings.svelte'
   import { loadImageAllowlist } from '$lib/stores/imageAllowlist.svelte'
   import { initTheme, applyThemeFromMode, handleSystemThemeEvent, handleMediaQueryChange } from '$lib/stores/theme.svelte'
@@ -43,7 +44,7 @@
   import { dispatchExtensionShortcut } from '$lib/stores/extensionShortcuts.svelte'
   import { initLayout, getLayoutMode, getResponsiveView, showViewer, hideViewer, showSidebar, hideSidebar, isResponsive } from '$lib/stores/layout.svelte'
   // @ts-ignore - wailsjs path
-  import { PrepareReply, GetPendingMailto, GetDraft, MarkAsRead, MarkAsUnread, Star, Unstar, Archive, MarkAsSpam, MarkAsNotSpam, Undo, GetTermsAccepted, SetTermsAccepted, RefreshWindowConstraints, AcceptCertificate, GetStartHiddenActive, CloseWindow, QuitApp, OpenComposerWindow, GetSystemTheme, NotifyStartupComplete, GetOAuthBuildStatus, GetOAuthWarningDisabled, SetOAuthWarningDisabled, GetLastSeenVersion, SetLastSeenVersion, GetAppInfo } from '../wailsjs/go/app/App.js'
+  import { PrepareReply, GetPendingMailto, GetDraft, QueueSend, CancelQueuedSend, GetUndoSendSeconds, SaveDraft, SetReadWithUndo, SetStarredWithUndo, Archive, MarkAsSpam, MarkAsNotSpam, Undo, GetTermsAccepted, SetTermsAccepted, RefreshWindowConstraints, AcceptCertificate, GetStartHiddenActive, CloseWindow, QuitApp, OpenComposerWindow, GetSystemTheme, NotifyStartupComplete, GetOAuthBuildStatus, GetOAuthWarningDisabled, SetOAuthWarningDisabled, GetLastSeenVersion, SetLastSeenVersion, GetAppInfo } from '../wailsjs/go/app/App.js'
   // @ts-ignore - wailsjs path
   import { smtp, folder, certificate } from '../wailsjs/go/models'
   // @ts-ignore - wailsjs runtime
@@ -85,6 +86,8 @@
   let composerInitialMessage = $state<smtp.ComposeMessage | null>(null)
   let composerDraftId = $state<string | null>(null)
   let composerImagesLoaded = $state(false)
+  // Text carried over from the chat view's quick-reply bar
+  let composerPrefillText = $state('')
 
   // Mirror composer visibility into the keyboard store so the viewer can
   // suppress its Delete/Backspace shortcut during the composer's mount→focus race.
@@ -371,6 +374,16 @@
     // Listen for external mailto from second instance (routed through backend)
     EventsOn('mailto:external', (data: MailtoData) => {
       handleMailtoData(data)
+    })
+
+    // Undo send outcomes (see handleQueueSend)
+    EventsOn('send:completed', () => {
+      addToast({ type: 'success', message: $_('composer.messageSent') })
+    })
+    EventsOn('send:failed', (data: { accountId: string, message: any, draftId: string, error: string }) => {
+      console.error('Queued send failed:', data.error)
+      addToast({ type: 'error', message: $_('composer.failedToSend') })
+      reopenUnsentMessage(data.accountId, data.message, data.draftId, $_('composer.sendFailedReopened'))
     })
 
     // Toast confirmation when a detached composer sends a message
@@ -750,7 +763,7 @@
   }
 
   // Handle reply/reply-all/forward - calls backend API
-  async function handleReply(mode: 'reply' | 'reply-all' | 'forward', messageId: string, imagesLoaded?: boolean) {
+  async function handleReply(mode: 'reply' | 'reply-all' | 'forward', messageId: string, imagesLoaded?: boolean, prefillText?: string) {
     // Use conversation's account ID (important for unified inbox), fall back to selected account or first account
     const accountId = resolveAccountId(selectedConversationAccountId) || resolveAccountId(selectedAccountId)
     if (!accountId) return
@@ -768,6 +781,7 @@
       composerDraftId = null
       composerInitialMessage = composeMessage
       composerImagesLoaded = imagesLoaded || false
+      composerPrefillText = prefillText || ''
       showComposer = true
     } catch (err) {
       console.error(`Failed to prepare ${mode}:`, err)
@@ -783,11 +797,64 @@
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // Undo send. The inline composer hands its message here; the backend sends
+  // it after the configured delay unless Undo is pressed first.
+  // ---------------------------------------------------------------------------
+  async function handleQueueSend(accountId: string, message: any, draftId: string) {
+    const id = await QueueSend(accountId, message, draftId)
+    if (!id) {
+      // Delay is off: already sent.
+      addToast({ type: 'success', message: $_('composer.messageSent') })
+      return
+    }
+    const seconds = await GetUndoSendSeconds().catch(() => 5)
+    addToast({
+      type: 'info',
+      message: $_('composer.sendingIn', { values: { seconds } }),
+      duration: seconds * 1000,
+      actions: [{ label: $_('common.undo'), onClick: () => undoQueuedSend(id) }],
+    })
+  }
+
+  async function undoQueuedSend(id: string) {
+    try {
+      const res = await CancelQueuedSend(id)
+      reopenUnsentMessage(res.accountId, res.message, res.draftId, $_('composer.sendUndone'))
+    } catch (err) {
+      console.error('Undo send failed:', err)
+      addToast({ type: 'error', message: $_('composer.alreadySent') })
+    }
+  }
+
+  // Put an unsent message back in front of the user: reopen it in the
+  // composer, or — if a composer is already open — keep it in Drafts.
+  async function reopenUnsentMessage(accountId: string, message: any, draftId: string, notice: string) {
+    if (!showComposer) {
+      composerAccountId = accountId
+      composerInitialMessage = message
+      composerDraftId = draftId || null
+      composerImagesLoaded = true
+      composerPrefillText = ''
+      showComposer = true
+      addToast({ type: 'info', message: notice })
+      return
+    }
+    try {
+      await SaveDraft(accountId, message, draftId || '')
+      addToast({ type: 'info', message: $_('composer.unsentSavedToDrafts') })
+    } catch (err) {
+      console.error('Failed to save unsent message as draft:', err)
+      addToast({ type: 'error', message: $_('composer.failedToSend') })
+    }
+  }
+
   // Close composer
   function closeComposer() {
     showComposer = false
     composerAccountId = null
     composerInitialMessage = null
+    composerPrefillText = ''
   }
 
   // Pane sizing state
@@ -1508,8 +1575,8 @@
 
   async function handleBulkMarkRead(messageIds: string[]) {
     try {
-      await MarkAsRead(messageIds)
-      addToast({ type: 'success', message: $_('toast.markedAsRead') })
+      const undoId = await SetReadWithUndo(messageIds, true)
+      addToast({ type: 'success', message: $_('toast.markedAsRead'), actions: undoToastActions(undoId, { onUndone: () => messageListRef?.handleActionComplete() }) })
       messageListRef?.clearChecked()
       messageListRef?.handleActionComplete()
     } catch (err) {
@@ -1520,8 +1587,8 @@
 
   async function handleBulkMarkUnread(messageIds: string[]) {
     try {
-      await MarkAsUnread(messageIds)
-      addToast({ type: 'success', message: $_('toast.markedAsUnread') })
+      const undoId = await SetReadWithUndo(messageIds, false)
+      addToast({ type: 'success', message: $_('toast.markedAsUnread'), actions: undoToastActions(undoId, { onUndone: () => messageListRef?.handleActionComplete() }) })
       messageListRef?.clearChecked()
       messageListRef?.handleActionComplete()
     } catch (err) {
@@ -1532,13 +1599,9 @@
 
   async function handleBulkToggleStar(messageIds: string[], shouldStar: boolean) {
     try {
-      if (shouldStar) {
-        await Star(messageIds)
-        addToast({ type: 'success', message: $_('toast.starred') })
-      } else {
-        await Unstar(messageIds)
-        addToast({ type: 'success', message: $_('toast.starRemoved') })
-      }
+      const undoId = await SetStarredWithUndo(messageIds, shouldStar)
+      const actions = undoToastActions(undoId, { onUndone: () => messageListRef?.handleActionComplete() })
+      addToast({ type: 'success', message: $_(shouldStar ? 'toast.starred' : 'toast.starRemoved'), actions })
       messageListRef?.clearChecked()
       messageListRef?.handleActionComplete()
     } catch (err) {
@@ -1726,6 +1789,8 @@
         initialMessage={composerInitialMessage}
         draftId={composerDraftId}
         imagesLoaded={composerImagesLoaded}
+        prefillText={composerPrefillText}
+        onQueueSend={handleQueueSend}
         onClose={closeComposer}
         onSent={closeComposer}
       />

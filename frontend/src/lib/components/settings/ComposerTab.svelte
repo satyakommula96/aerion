@@ -15,6 +15,7 @@
     composerMode: string
     mailtoMode: string
     composerFormat: string
+    undoSendSeconds: number
     readReceiptResponsePolicy: string
     spellcheckEnabled: boolean
     spellcheckLanguages: string[]
@@ -30,6 +31,7 @@
     composerMode = $bindable(),
     mailtoMode = $bindable(),
     composerFormat = $bindable(),
+    undoSendSeconds = $bindable(),
     readReceiptResponsePolicy = $bindable(),
     spellcheckEnabled = $bindable(),
     spellcheckLanguages = $bindable(),
@@ -89,6 +91,14 @@
 
   function getFormatLabel(value: string): string {
     return formatOptions.find(o => o.value === value)?.label ?? value
+  }
+
+  const undoSendOptions = [0, 5, 10, 20, 30].map((s) => ({
+    value: String(s),
+    label: s === 0 ? $_('settings.undoSendOff') : $_('settings.undoSendSeconds', { values: { seconds: s } }),
+  }))
+  function getUndoSendLabel(seconds: number): string {
+    return undoSendOptions.find((o) => o.value === String(seconds))?.label ?? undoSendOptions[0].label
   }
 
   function handleFormatChange(value: string | undefined) {
@@ -173,6 +183,25 @@
     </Select.Root>
     <p class="text-xs text-muted-foreground">
       {$_('settings.composerFormatDescription')}
+    </p>
+  </div>
+
+  <div class="space-y-2">
+    <Label>{$_('settings.undoSend')}</Label>
+    <Select.Root value={String(undoSendSeconds)} onValueChange={(v) => { if (v !== undefined) undoSendSeconds = Number(v) }}>
+      <Select.Trigger>
+        <Select.Value placeholder={$_('settings.undoSend')}>
+          {getUndoSendLabel(undoSendSeconds)}
+        </Select.Value>
+      </Select.Trigger>
+      <Select.Content>
+        {#each undoSendOptions as opt (opt.value)}
+          <Select.Item value={opt.value} label={opt.label} />
+        {/each}
+      </Select.Content>
+    </Select.Root>
+    <p class="text-xs text-muted-foreground">
+      {$_('settings.undoSendDescription')}
     </p>
   </div>
 

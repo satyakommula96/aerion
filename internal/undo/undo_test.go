@@ -170,3 +170,97 @@ func TestSize(t *testing.T) {
 		t.Fatalf("expected size %d, got %d", n, s.Size())
 	}
 }
+
+func TestPopByID(t *testing.T) {
+	s := NewStack(10, time.Minute)
+	a, b, c := newMock("a"), newMock("b"), newMock("c")
+	s.Push(a)
+	s.Push(b)
+	s.Push(c)
+
+	if got := s.PopByID(b.ID()); got != b {
+		t.Fatalf("PopByID(b) = %v, want b", got)
+	}
+	if got := s.PopByID(b.ID()); got != nil {
+		t.Fatal("PopByID returned an already-undone command")
+	}
+	if s.Size() != 2 || s.Peek() != c {
+		t.Fatalf("stack after PopByID: size=%d top=%v", s.Size(), s.Peek())
+	}
+}
+
+func TestPopLatestSkipsNonMatching(t *testing.T) {
+	s := NewStack(10, time.Minute)
+	move := newMock("move")
+	flag := newMock("flag")
+	s.Push(move)
+	s.Push(flag) // a later action of another kind must not shadow move
+
+	got := s.PopLatest(func(c Command) bool { return c != Command(flag) })
+	if got != move {
+		t.Fatalf("PopLatest = %v, want move", got)
+	}
+	if s.Peek() != flag {
+		t.Fatal("PopLatest removed the non-matching command")
+	}
+}
+
+func TestIDsAreUnique(t *testing.T) {
+	seen := map[string]bool{}
+	for i := 0; i < 100; i++ {
+		id := newMock("x").ID()
+		if id == "" || seen[id] {
+			t.Fatalf("duplicate or empty ID %q", id)
+		}
+		seen[id] = true
+	}
+}
+
+// A failed undo is put back so the user can retry; it keeps its place.
+func TestRestoreKeepsCreationOrder(t *testing.T) {
+	s := NewStack(10, time.Minute)
+	a := newMock("a")
+	time.Sleep(time.Millisecond)
+	b := newMock("b")
+	s.Push(a)
+	s.Push(b)
+
+	popped := s.PopByID(a.ID())
+	s.Restore(popped)
+
+	if s.Size() != 2 {
+		t.Fatalf("size = %d, want 2", s.Size())
+	}
+	if s.Peek() != b {
+		t.Fatal("restored older command jumped to the top")
+	}
+}
+
+type fakeFlagCtx struct {
+	UndoContext
+	calls map[bool][]string
+}
+
+func (f *fakeFlagCtx) SetMessageFlag(ids []string, flagType string, value bool) error {
+	f.calls[value] = append(f.calls[value], ids...)
+	return nil
+}
+
+// Undo restores each message's own previous state, not one value for all.
+func TestFlagChangeCommandRestoresPerMessageState(t *testing.T) {
+	ctx := &fakeFlagCtx{calls: map[bool][]string{}}
+	cmd := NewFlagChangeCommand(ctx, FlagRead, map[string]bool{
+		"was-read":   true,
+		"was-unread": false,
+	}, "Mark as read (2 messages)")
+
+	if err := cmd.Undo(); err != nil {
+		t.Fatal(err)
+	}
+	if got := ctx.calls[true]; len(got) != 1 || got[0] != "was-read" {
+		t.Fatalf("restored to read: %v, want [was-read]", got)
+	}
+	if got := ctx.calls[false]; len(got) != 1 || got[0] != "was-unread" {
+		t.Fatalf("restored to unread: %v, want [was-unread]", got)
+	}
+}
