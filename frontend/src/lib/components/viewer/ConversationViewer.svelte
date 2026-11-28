@@ -4,7 +4,7 @@
   // @ts-ignore - wailsjs bindings
   import { GetConversation, GetReadReceiptResponsePolicy, SendReadReceipt, IgnoreReadReceipt, GetMarkAsReadDelay, GetMessageSource, ProcessSMIMEMessage, ProcessPGPMessage, FetchMessageBody } from '../../../../wailsjs/go/app/App'
   // @ts-ignore - wailsjs bindings
-  import { MarkAsRead, MarkAsUnread, Star, Unstar, Archive, Trash, MarkAsSpam, MarkAsNotSpam, DeletePermanently, Undo } from '../../../../wailsjs/go/app/App'
+  import { MarkAsRead, SetReadWithUndo, SetStarredWithUndo, Archive, Trash, MarkAsSpam, MarkAsNotSpam, DeletePermanently, Undo } from '../../../../wailsjs/go/app/App'
   // @ts-ignore - wailsjs path
   import { EventsOn } from '../../../../wailsjs/runtime/runtime'
   // @ts-ignore - wailsjs path
@@ -12,6 +12,7 @@
   import AttachmentList from './AttachmentList.svelte'
   import EmailBody from './EmailBody.svelte'
   import { toasts } from '$lib/stores/toast'
+  import { undoToastActions } from '$lib/utils/undoToast'
   import { setFocusedPane, isInputElement, isComposerOpen } from '$lib/stores/keyboard.svelte'
   import { ConfirmDialog } from '$lib/components/ui/confirm-dialog'
   import MessageContextMenu from '$lib/components/common/MessageContextMenu.svelte'
@@ -940,14 +941,14 @@
     const fid = folderId
 
     try {
-      if (wasAllStarred) {
-        await Unstar(messageIds)
-        toasts.success($_('toast.removedStar'))
-      }
-      if (!wasAllStarred) {
-        await Star(messageIds)
-        toasts.success($_('toast.starred'))
-      }
+      const undoId = await SetStarredWithUndo(messageIds, !wasAllStarred)
+      const actions = undoToastActions(undoId, {
+        onUndone: () => {
+          if (isCurrent(tid, fid)) refreshFlags()
+          onActionComplete?.()
+        },
+      })
+      toasts.success($_(wasAllStarred ? 'toast.removedStar' : 'toast.starred'), actions)
       const updated = await GetConversation(tid, fid)
       if (isCurrent(tid, fid)) conversation = updated
       onActionComplete?.()
@@ -971,14 +972,15 @@
     pendingMarkAsReadIds = new Set(messageIds)
 
     try {
-      if (allRead) {
-        await MarkAsUnread(messageIds)
-        toasts.success($_('toast.markedAsUnread'))
-      }
-      if (!allRead) {
-        await MarkAsRead(messageIds)
-        toasts.success($_('toast.markedAsRead'))
-      }
+      const undoId = await SetReadWithUndo(messageIds, !allRead)
+      const actions = undoToastActions(undoId, {
+        // The undo emits a readChanged event; tag it as ours so the listener
+        // updates flags instead of treating it as an external mark-unread
+        // (which closes the conversation).
+        beforeUndo: () => { pendingMarkAsReadIds = new Set(messageIds) },
+        onUndone: () => onActionComplete?.(),
+      })
+      toasts.success($_(allRead ? 'toast.markedAsUnread' : 'toast.markedAsRead'), actions)
     } catch (err) {
       console.error('Read status toggle failed:', err)
       toasts.error($_('toast.failedToUpdateReadStatus'))

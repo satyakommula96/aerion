@@ -1162,6 +1162,10 @@ export function SetMarkAsReadDelay(arg1) {
   return window['go']['app']['App']['SetMarkAsReadDelay'](arg1);
 }
 
+export function SetMessageFlag(arg1, arg2, arg3) {
+  return window['go']['app']['App']['SetMessageFlag'](arg1, arg2, arg3);
+}
+
 export function SetMessageListDensity(arg1) {
   return window['go']['app']['App']['SetMessageListDensity'](arg1);
 }
@@ -1198,6 +1202,10 @@ export function SetReadReceiptResponsePolicy(arg1) {
   return window['go']['app']['App']['SetReadReceiptResponsePolicy'](arg1);
 }
 
+export function SetReadWithUndo(arg1, arg2) {
+  return window['go']['app']['App']['SetReadWithUndo'](arg1, arg2);
+}
+
 export function SetRunBackground(arg1) {
   return window['go']['app']['App']['SetRunBackground'](arg1);
 }
@@ -1232,6 +1240,10 @@ export function SetSpellcheckEnabled(arg1) {
 
 export function SetSpellcheckLanguages(arg1) {
   return window['go']['app']['App']['SetSpellcheckLanguages'](arg1);
+}
+
+export function SetStarredWithUndo(arg1, arg2) {
+  return window['go']['app']['App']['SetStarredWithUndo'](arg1, arg2);
 }
 
 export function SetStartHidden(arg1) {
@@ -1320,6 +1332,10 @@ export function Trash(arg1) {
 
 export function Undo() {
   return window['go']['app']['App']['Undo']();
+}
+
+export function UndoByID(arg1) {
+  return window['go']['app']['App']['UndoByID'](arg1);
 }
 
 export function Unstar(arg1) {

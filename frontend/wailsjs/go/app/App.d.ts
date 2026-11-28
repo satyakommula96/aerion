@@ -599,6 +599,8 @@ export function SetMailtoMode(arg1:string):Promise<void>;
 
 export function SetMarkAsReadDelay(arg1:number):Promise<void>;
 
+export function SetMessageFlag(arg1:Array<string>,arg2:string,arg3:boolean):Promise<void>;
+
 export function SetMessageListDensity(arg1:string):Promise<void>;
 
 export function SetMessageListSortOrder(arg1:string):Promise<void>;
@@ -617,6 +619,8 @@ export function SetPGPSignPolicy(arg1:string,arg2:string):Promise<void>;
 
 export function SetReadReceiptResponsePolicy(arg1:string):Promise<void>;
 
+export function SetReadWithUndo(arg1:Array<string>,arg2:boolean):Promise<string>;
+
 export function SetRunBackground(arg1:boolean):Promise<void>;
 
 export function SetSMIMEEncryptPolicy(arg1:string,arg2:string):Promise<void>;
@@ -634,6 +638,8 @@ export function SetShowViewerCircles(arg1:boolean):Promise<void>;
 export function SetSpellcheckEnabled(arg1:boolean):Promise<void>;
 
 export function SetSpellcheckLanguages(arg1:Array<string>):Promise<void>;
+
+export function SetStarredWithUndo(arg1:Array<string>,arg2:boolean):Promise<string>;
 
 export function SetStartHidden(arg1:boolean):Promise<void>;
 
@@ -678,6 +684,8 @@ export function TestSMTPConnection(arg1:string,arg2:number,arg3:string,arg4:stri
 export function Trash(arg1:Array<string>):Promise<boolean>;
 
 export function Undo():Promise<string>;
+
+export function UndoByID(arg1:string):Promise<string>;
 
 export function Unstar(arg1:Array<string>):Promise<void>;
 

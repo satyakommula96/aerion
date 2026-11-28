@@ -16,10 +16,11 @@
   // @ts-ignore - wailsjs path
   import { message } from '../../../../wailsjs/go/models'
   // @ts-ignore - wailsjs path
-  import { Star, Unstar } from '../../../../wailsjs/go/app/App'
+  import { SetStarredWithUndo } from '../../../../wailsjs/go/app/App'
   import MessageContextMenu from '$lib/components/common/MessageContextMenu.svelte'
   import Avatar from '$lib/components/kit/Avatar.svelte'
   import { toasts } from '$lib/stores/toast'
+  import { undoToastActions } from '$lib/utils/undoToast'
   import { getAccentBarUnread, getAccentUnreadStyle, getShowMessageListCircles, getShowMessageListProfilePics, getAlwaysShowMessageCheckbox } from '$lib/stores/settings.svelte'
   import { getLayoutMode } from '$lib/stores/layout.svelte'
   import { contactPhotos } from '$lib/stores/contactPhotos.svelte'
@@ -238,14 +239,8 @@
     e.stopPropagation()
     const starring = !conversation.isStarred
     try {
-      if (starring) {
-        await Star(ownMessageIds)
-        toasts.success($_('toast.starred'))
-      }
-      if (!starring) {
-        await Unstar(ownMessageIds)
-        toasts.success($_('toast.starRemoved'))
-      }
+      const undoId = await SetStarredWithUndo(ownMessageIds, starring)
+      toasts.success($_(starring ? 'toast.starred' : 'toast.starRemoved'), undoToastActions(undoId, { onUndone: () => onActionComplete?.() }))
       onActionComplete?.()
     } catch (err) {
       console.error('Star toggle failed:', err)

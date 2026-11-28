@@ -23,6 +23,7 @@
   import * as AlertDialog from '$lib/components/ui/alert-dialog'
   import { accountStore } from '$lib/stores/accounts.svelte'
   import { addToast } from '$lib/stores/toast'
+  import { undoToastActions } from '$lib/utils/undoToast'
   import { loadSettings, getThemeMode, getShowTitleBar, getNativeTitleBar, getComposerMode, getMailtoMode } from '$lib/stores/settings.svelte'
   import { loadImageAllowlist } from '$lib/stores/imageAllowlist.svelte'
   import { initTheme, applyThemeFromMode, handleSystemThemeEvent, handleMediaQueryChange } from '$lib/stores/theme.svelte'
@@ -43,7 +44,7 @@
   import { dispatchExtensionShortcut } from '$lib/stores/extensionShortcuts.svelte'
   import { initLayout, getLayoutMode, getResponsiveView, showViewer, hideViewer, showSidebar, hideSidebar, isResponsive } from '$lib/stores/layout.svelte'
   // @ts-ignore - wailsjs path
-  import { PrepareReply, GetPendingMailto, GetDraft, MarkAsRead, MarkAsUnread, Star, Unstar, Archive, MarkAsSpam, MarkAsNotSpam, Undo, GetTermsAccepted, SetTermsAccepted, RefreshWindowConstraints, AcceptCertificate, GetStartHiddenActive, CloseWindow, QuitApp, OpenComposerWindow, GetSystemTheme, NotifyStartupComplete, GetOAuthBuildStatus, GetOAuthWarningDisabled, SetOAuthWarningDisabled, GetLastSeenVersion, SetLastSeenVersion, GetAppInfo } from '../wailsjs/go/app/App.js'
+  import { PrepareReply, GetPendingMailto, GetDraft, SetReadWithUndo, SetStarredWithUndo, Archive, MarkAsSpam, MarkAsNotSpam, Undo, GetTermsAccepted, SetTermsAccepted, RefreshWindowConstraints, AcceptCertificate, GetStartHiddenActive, CloseWindow, QuitApp, OpenComposerWindow, GetSystemTheme, NotifyStartupComplete, GetOAuthBuildStatus, GetOAuthWarningDisabled, SetOAuthWarningDisabled, GetLastSeenVersion, SetLastSeenVersion, GetAppInfo } from '../wailsjs/go/app/App.js'
   // @ts-ignore - wailsjs path
   import { smtp, folder, certificate } from '../wailsjs/go/models'
   // @ts-ignore - wailsjs runtime
@@ -1508,8 +1509,8 @@
 
   async function handleBulkMarkRead(messageIds: string[]) {
     try {
-      await MarkAsRead(messageIds)
-      addToast({ type: 'success', message: $_('toast.markedAsRead') })
+      const undoId = await SetReadWithUndo(messageIds, true)
+      addToast({ type: 'success', message: $_('toast.markedAsRead'), actions: undoToastActions(undoId, { onUndone: () => messageListRef?.handleActionComplete() }) })
       messageListRef?.clearChecked()
       messageListRef?.handleActionComplete()
     } catch (err) {
@@ -1520,8 +1521,8 @@
 
   async function handleBulkMarkUnread(messageIds: string[]) {
     try {
-      await MarkAsUnread(messageIds)
-      addToast({ type: 'success', message: $_('toast.markedAsUnread') })
+      const undoId = await SetReadWithUndo(messageIds, false)
+      addToast({ type: 'success', message: $_('toast.markedAsUnread'), actions: undoToastActions(undoId, { onUndone: () => messageListRef?.handleActionComplete() }) })
       messageListRef?.clearChecked()
       messageListRef?.handleActionComplete()
     } catch (err) {
@@ -1532,13 +1533,9 @@
 
   async function handleBulkToggleStar(messageIds: string[], shouldStar: boolean) {
     try {
-      if (shouldStar) {
-        await Star(messageIds)
-        addToast({ type: 'success', message: $_('toast.starred') })
-      } else {
-        await Unstar(messageIds)
-        addToast({ type: 'success', message: $_('toast.starRemoved') })
-      }
+      const undoId = await SetStarredWithUndo(messageIds, shouldStar)
+      const actions = undoToastActions(undoId, { onUndone: () => messageListRef?.handleActionComplete() })
+      addToast({ type: 'success', message: $_(shouldStar ? 'toast.starred' : 'toast.starRemoved'), actions })
       messageListRef?.clearChecked()
       messageListRef?.handleActionComplete()
     } catch (err) {

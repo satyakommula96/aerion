@@ -265,14 +265,11 @@ func (a *App) setReadStatus(messageIDs []string, isRead bool) error {
 		}
 	}()
 
-	// Read-flag changes are intentionally NOT pushed onto the undo stack.
-	// The original design treated every mark-read/unread as undoable, but
-	// in practice the auto-mark-as-read timer (and bulk operations) flooded
-	// the stack so Cmd+Z routinely undid a background read flip instead of
-	// the user's last real action (archive / move / trash). The cure is
-	// simpler than per-call-site filtering: just don't make read changes
-	// undoable at all — the user can re-flip manually if they need to.
-	// Closes #243.
+	// No undo entry here: this path also serves the auto-mark-as-read timer,
+	// whose entries flooded the stack and made undo reverse a background
+	// read flip instead of the user's action (#243). Explicit user actions
+	// go through SetReadWithUndo (app/undo.go), which records an entry
+	// that only its own toast can undo.
 
 	return nil
 }
@@ -337,10 +334,8 @@ func (a *App) setStarredStatus(messageIDs []string, isStarred bool) error {
 		}
 	}()
 
-	// Star changes are intentionally NOT pushed onto the undo stack. Same
-	// rationale as setReadStatus: the cost of stack pollution outweighs
-	// the value of undo for a flag flip that the user can trivially
-	// reverse with another star/unstar click. Closes #243.
+	// No undo entry here; explicit user actions go through
+	// SetStarredWithUndo (app/undo.go). See setReadStatus and #243.
 
 	return nil
 }
