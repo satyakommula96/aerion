@@ -86,6 +86,8 @@
   let composerInitialMessage = $state<smtp.ComposeMessage | null>(null)
   let composerDraftId = $state<string | null>(null)
   let composerImagesLoaded = $state(false)
+  // Text carried over from the chat view's quick-reply bar
+  let composerPrefillText = $state('')
 
   // Mirror composer visibility into the keyboard store so the viewer can
   // suppress its Delete/Backspace shortcut during the composer's mount→focus race.
@@ -751,7 +753,7 @@
   }
 
   // Handle reply/reply-all/forward - calls backend API
-  async function handleReply(mode: 'reply' | 'reply-all' | 'forward', messageId: string, imagesLoaded?: boolean) {
+  async function handleReply(mode: 'reply' | 'reply-all' | 'forward', messageId: string, imagesLoaded?: boolean, prefillText?: string) {
     // Use conversation's account ID (important for unified inbox), fall back to selected account or first account
     const accountId = resolveAccountId(selectedConversationAccountId) || resolveAccountId(selectedAccountId)
     if (!accountId) return
@@ -769,6 +771,7 @@
       composerDraftId = null
       composerInitialMessage = composeMessage
       composerImagesLoaded = imagesLoaded || false
+      composerPrefillText = prefillText || ''
       showComposer = true
     } catch (err) {
       console.error(`Failed to prepare ${mode}:`, err)
@@ -789,6 +792,7 @@
     showComposer = false
     composerAccountId = null
     composerInitialMessage = null
+    composerPrefillText = ''
   }
 
   // Pane sizing state
@@ -1723,6 +1727,7 @@
         initialMessage={composerInitialMessage}
         draftId={composerDraftId}
         imagesLoaded={composerImagesLoaded}
+        prefillText={composerPrefillText}
         onClose={closeComposer}
         onSent={closeComposer}
       />

@@ -11,6 +11,7 @@
   import { message as messageModels } from '../../../../wailsjs/go/models'
   import AttachmentList from './AttachmentList.svelte'
   import EmailBody from './EmailBody.svelte'
+  import ChatReplyBar from './ChatReplyBar.svelte'
   import { toasts } from '$lib/stores/toast'
   import { undoToastActions } from '$lib/utils/undoToast'
   import { setFocusedPane, isInputElement, isComposerOpen } from '$lib/stores/keyboard.svelte'
@@ -27,7 +28,7 @@
     folderId?: string | null
     folderType?: string | null
     accountId?: string | null
-    onReply?: (mode: 'reply' | 'reply-all' | 'forward', messageId: string, imagesLoaded?: boolean) => void
+    onReply?: (mode: 'reply' | 'reply-all' | 'forward', messageId: string, imagesLoaded?: boolean, prefillText?: string) => void
     onComposeToAddress?: (toAddress: string) => void
     onEditDraft?: (draftId: string) => void
     onActionComplete?: (autoSelectNext?: boolean) => void
@@ -1188,6 +1189,18 @@
     return !!msg.fromEmail && ownAddresses.has(msg.fromEmail.toLowerCase())
   }
 
+  // Quick-reply bar target: the latest message in the thread. Shown only in
+  // the chat view, and not in Drafts (whose threads are edited, not replied to).
+  const quickReplyTarget = $derived(
+    chatView && !isDraftsFolder && conversation?.messages?.length
+      ? conversation.messages[conversation.messages.length - 1]
+      : null
+  )
+  // A signed or encrypted thread is always answered through the composer.
+  const threadIsSecure = $derived(
+    (conversation?.messages ?? []).some((m: any) => m.hasSMIME || m.hasPGP || m.smimeEncrypted || m.pgpEncrypted)
+  )
+
   // Messages whose quoted history the user chose to show in the chat view.
   let showQuotedFor = $state<Set<string>>(new Set())
   function toggleQuoted(id: string) {
@@ -1949,6 +1962,13 @@
         {/if}
       </div>
     </div>
+    {#if quickReplyTarget}
+      <ChatReplyBar
+        target={quickReplyTarget}
+        {threadIsSecure}
+        onOpenComposer={(mode, messageId, text) => onReply?.(mode, messageId, messagesWithImagesLoaded.has(messageId), text)}
+      />
+    {/if}
     </div>
   {/if}
 </div>

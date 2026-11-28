@@ -85,9 +85,11 @@
     onTitleChange?: (to: string, subject: string) => void
     /** Whether remote images were loaded in the viewer before reply/forward */
     imagesLoaded?: boolean
+    /** Text typed elsewhere (the chat view's quick-reply bar) to start the reply with. */
+    prefillText?: string
   }
 
-  let { accountId, initialMessage = null, draftId = null, messageId = null, onClose, onSent, api: propApi, isDetached = false, closeRequested = false, onCloseHandled, onTitleChange, imagesLoaded = false }: Props = $props()
+  let { accountId, initialMessage = null, draftId = null, messageId = null, onClose, onSent, api: propApi, isDetached = false, closeRequested = false, onCloseHandled, onTitleChange, imagesLoaded = false, prefillText = '' }: Props = $props()
 
   // Get API from context, props, or create default main window API
   const contextApi = getContext<ComposerApi | undefined>(COMPOSER_API_KEY)
@@ -872,6 +874,16 @@
         const preQuoteContent = content.substring(0, quoteBoundary)
         if (!hasSignatureMarker(preQuoteContent)) {
           appendSignatureForIdentity(identity)
+        }
+      }
+      // Hand-off from the quick-reply bar: insert its text at the top typing
+      // area. Done after the signature step, which rebuilds everything above
+      // the quote and would otherwise discard it.
+      if (prefillText.trim()) {
+        if (isPlainTextMode) {
+          plainTextContent = prefillText.trim() + '\n' + plainTextContent
+        } else {
+          editor?.commands.insertContentAt(0, plainTextToHtml(prefillText.trim()))
         }
       }
       // Focus editor body for reply/reply-all, To field for new/forward
