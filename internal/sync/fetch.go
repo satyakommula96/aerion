@@ -950,6 +950,57 @@ func (e *Engine) FetchRawMessage(ctx context.Context, accountID, folderID string
 	return rawBytes, nil
 }
 
+// FetchHeaderFields fetches only the named header fields of one message
+// (BODY.PEEK[HEADER.FIELDS (...)]) — a few hundred bytes instead of the whole
+// message. Returns the raw header block, which may be empty when the message
+// has none of the fields.
+func (e *Engine) FetchHeaderFields(ctx context.Context, accountID, folderID string, uid uint32, fields []string) ([]byte, error) {
+	f, err := e.folderStore.Get(folderID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get folder: %w", err)
+	}
+	if f == nil {
+		return nil, fmt.Errorf("folder not found: %s", folderID)
+	}
+
+	conn, err := e.pool.GetConnection(ctx, accountID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get connection: %w", err)
+	}
+	defer e.pool.Release(conn)
+
+	if _, err := conn.Client().SelectMailbox(ctx, f.Path); err != nil {
+		return nil, fmt.Errorf("failed to select mailbox: %w", err)
+	}
+
+	uidSet := imap.UIDSet{}
+	uidSet.AddNum(imap.UID(uid))
+	fetchCmd := conn.Client().RawClient().Fetch(uidSet, &imap.FetchOptions{
+		BodySection: []*imap.FetchItemBodySection{{
+			Specifier:    imap.PartSpecifierHeader,
+			HeaderFields: fields,
+			Peek:         true,
+		}},
+	})
+	defer fetchCmd.Close()
+
+	msg := fetchCmd.Next()
+	if msg == nil {
+		return nil, fmt.Errorf("message not found: UID %d", uid)
+	}
+	for {
+		item := msg.Next()
+		if item == nil {
+			break
+		}
+		if data, ok := item.(imapclient.FetchItemDataBodySection); ok && data.Literal != nil {
+			// Header fields are small; cap defensively anyway.
+			return io.ReadAll(io.LimitReader(data.Literal, 64*1024))
+		}
+	}
+	return nil, nil
+}
+
 // buildMessageFromStreamedData constructs a Message from streamed IMAP data.
 // Used by FetchServerMessage for server search results.
 func (e *Engine) buildMessageFromStreamedData(accountID, folderID string, uid imap.UID, envelope *imap.Envelope, flags []imap.Flag, rfc822Size int64, rawBytes []byte) *message.Message {

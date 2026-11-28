@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { onMount, onDestroy, tick } from 'svelte'
+  import { onMount, onDestroy, tick, untrack } from 'svelte'
   import Icon from '@iconify/svelte'
   // @ts-ignore - wailsjs bindings
-  import { GetConversation, GetReadReceiptResponsePolicy, SendReadReceipt, IgnoreReadReceipt, GetMarkAsReadDelay, GetMessageSource, ProcessSMIMEMessage, ProcessPGPMessage, FetchMessageBody, GetAllAccountIdentities } from '../../../../wailsjs/go/app/App'
+  import { GetConversation, GetReadReceiptResponsePolicy, SendReadReceipt, IgnoreReadReceipt, GetMarkAsReadDelay, GetMessageSource, ProcessSMIMEMessage, ProcessPGPMessage, FetchMessageBody, GetAllAccountIdentities, GetUnsubscribeInfo, Unsubscribe } from '../../../../wailsjs/go/app/App'
   // @ts-ignore - wailsjs bindings
   import { MarkAsRead, SetReadWithUndo, SetStarredWithUndo, Archive, Trash, MarkAsSpam, MarkAsNotSpam, DeletePermanently, Undo } from '../../../../wailsjs/go/app/App'
   // @ts-ignore - wailsjs path
@@ -1166,11 +1166,11 @@
   // ---------------------------------------------------------------------------
   const chatView = $derived(getChatView())
 
-  // Lowercased addresses of the user's accounts and identities, used to put
-  // their own messages on the right. Loaded when the chat view is on.
+  // Lowercased addresses of the user's accounts and identities: puts their
+  // own messages on the right in the chat view, and skips their own replies
+  // when looking for a message to unsubscribe from.
   let ownAddresses = $state<Set<string>>(new Set())
-  $effect(() => {
-    if (!chatView) return
+  onMount(() => {
     GetAllAccountIdentities()
       .then((groups) => {
         const addrs = new Set<string>()
@@ -1200,6 +1200,53 @@
   const threadIsSecure = $derived(
     (conversation?.messages ?? []).some((m: any) => m.hasSMIME || m.hasPGP || m.smimeEncrypted || m.pgpEncrypted)
   )
+
+  // ---------------------------------------------------------------------------
+  // One-click unsubscribe. The latest message from someone else in the thread
+  // is checked for List-Unsubscribe (two header fields fetched on demand,
+  // cached per message by the backend); the button shows only when offered.
+  // ---------------------------------------------------------------------------
+  let unsubscribeTarget = $state<{ messageId: string, method: string, domain: string } | null>(null)
+  let showUnsubscribeConfirm = $state(false)
+  let unsubscribing = $state(false)
+
+  $effect(() => {
+    const msgs = conversation?.messages ?? []
+    const tid = threadId
+    const fid = folderId
+    // Latest message not sent by the user (in Sent, every message is theirs)
+    const candidate = isDraftsFolder || folderType === 'sent'
+      ? undefined
+      : [...msgs].reverse().find((m) => !isOwnMessage(m))
+    // Same message as before (e.g. a flag refresh): keep the button as is.
+    if (candidate && untrack(() => unsubscribeTarget?.messageId) === candidate.id) return
+    unsubscribeTarget = null
+    if (!candidate) return
+    GetUnsubscribeInfo(candidate.id)
+      .then((info) => {
+        if (!isCurrent(tid, fid) || !info?.method) return
+        unsubscribeTarget = { messageId: candidate.id, method: info.method, domain: info.domain }
+      })
+      .catch(() => { /* no unsubscribe option shown; not worth surfacing */ })
+  })
+
+  async function confirmUnsubscribe() {
+    showUnsubscribeConfirm = false
+    const target = unsubscribeTarget
+    if (!target || unsubscribing) return
+    unsubscribing = true
+    try {
+      const method = await Unsubscribe(target.messageId)
+      const key = method === 'web' ? 'viewer.unsubscribeOpened' : method === 'mailto' ? 'viewer.unsubscribeEmailSent' : 'viewer.unsubscribeDone'
+      toasts.success($_(key, { values: { domain: target.domain } }))
+      if (method !== 'web') unsubscribeTarget = null
+    } catch (err) {
+      console.error('Unsubscribe failed:', err)
+      toasts.error($_('viewer.unsubscribeFailed', { values: { domain: target.domain } }))
+    } finally {
+      unsubscribing = false
+    }
+  }
 
   // Messages whose quoted history the user chose to show in the chat view.
   let showQuotedFor = $state<Set<string>>(new Set())
@@ -1524,9 +1571,22 @@
     <div bind:this={contentContainerRef} class="flex-1 min-h-0 overflow-y-auto scrollbar-thin" onfocusin={() => setFocusedPane('viewer')}>
       <div class="p-6">
         <!-- Subject -->
-        <h1 class="text-xl font-semibold text-foreground mb-4">
-          {conversation.subject || $_('viewer.noSubject')}
-        </h1>
+        <div class="flex items-start justify-between gap-3 mb-4">
+          <h1 class="text-xl font-semibold text-foreground">
+            {conversation.subject || $_('viewer.noSubject')}
+          </h1>
+          {#if unsubscribeTarget}
+            <button
+              class="flex-shrink-0 inline-flex items-center gap-1 px-2.5 py-1 mt-0.5 text-xs font-medium rounded-md border border-border text-muted-foreground hover:text-foreground hover:bg-muted transition-colors disabled:opacity-50"
+              title={$_('viewer.unsubscribeFrom', { values: { domain: unsubscribeTarget.domain } })}
+              onclick={() => (showUnsubscribeConfirm = true)}
+              disabled={unsubscribing}
+            >
+              <Icon icon={unsubscribing ? 'mdi:loading' : 'mdi:email-remove-outline'} class="w-3.5 h-3.5 {unsubscribing ? 'animate-spin' : ''}" />
+              {$_('viewer.unsubscribe')}
+            </button>
+          {/if}
+        </div>
 
         <!-- Message Count Badge -->
         {#if conversation.messages && conversation.messages.length > 1}
@@ -2052,6 +2112,15 @@
 {/snippet}
 
 <!-- Permanent Delete Confirmation Dialog -->
+<ConfirmDialog
+  bind:open={showUnsubscribeConfirm}
+  title={$_('viewer.unsubscribeFrom', { values: { domain: unsubscribeTarget?.domain || '' } })}
+  description={$_(unsubscribeTarget?.method === 'web' ? 'viewer.unsubscribeWebDescription' : unsubscribeTarget?.method === 'mailto' ? 'viewer.unsubscribeMailtoDescription' : 'viewer.unsubscribeOneClickDescription', { values: { domain: unsubscribeTarget?.domain || '' } })}
+  confirmLabel={$_('viewer.unsubscribe')}
+  onConfirm={confirmUnsubscribe}
+  onCancel={() => (showUnsubscribeConfirm = false)}
+/>
+
 <ConfirmDialog
   bind:open={showDeleteConfirm}
   title={$_('viewer.deleteConversationTitle')}

@@ -1765,6 +1765,29 @@ export namespace draft {
 
 }
 
+export namespace email {
+	
+	export class UnsubscribeInfo {
+	    method: string;
+	    url: string;
+	    mailto: string;
+	    domain: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new UnsubscribeInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.method = source["method"];
+	        this.url = source["url"];
+	        this.mailto = source["mailto"];
+	        this.domain = source["domain"];
+	    }
+	}
+
+}
+
 export namespace folder {
 	
 	export class Folder {
