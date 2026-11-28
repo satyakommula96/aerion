@@ -11,7 +11,7 @@
 </script>
 
 <script lang="ts">
-  import { onMount, onDestroy, tick } from 'svelte'
+  import { onMount, onDestroy, tick, untrack } from 'svelte'
   import Icon from '@iconify/svelte'
   import ConversationRow from './ConversationRow.svelte'
   import { createVirtualizer } from '@tanstack/svelte-virtual'
@@ -1081,6 +1081,13 @@
   // wipe the count set by the effect below and show an empty list.
   onDestroy(virtualizer.subscribe(() => {}))
 
+  // setOptions doesn't notify subscribers — the store only emits on scroll,
+  // resize or measurement — so a new count (first load, Load more, folder
+  // switch) would leave the template rendering the old rows (none, on first
+  // load) until the user scrolled. Bump this after every setOptions and read
+  // the rows through it.
+  let virtualVersion = $state(0)
+
   $effect(() => {
     const list = conversations
     const density = getMessageListDensity()
@@ -1090,6 +1097,16 @@
       estimateSize: () => ESTIMATED_ROW_HEIGHT[density] ?? 88,
       getItemKey: (i: number) => (list[i] ? conversationKey(list[i]) : i),
     })
+    untrack(() => virtualVersion++)
+  })
+
+  const virtualRows = $derived.by(() => {
+    void virtualVersion
+    return $virtualizer.getVirtualItems()
+  })
+  const virtualTotalSize = $derived.by(() => {
+    void virtualVersion
+    return $virtualizer.getTotalSize()
   })
 
   // Re-measure every row when the density changes; cached sizes are stale.
@@ -1929,8 +1946,8 @@
         </button>
       </div>
     {:else}
-      <div class="relative w-full" style="height: {$virtualizer.getTotalSize()}px">
-        {#each $virtualizer.getVirtualItems() as row (row.key)}
+      <div class="relative w-full" style="height: {virtualTotalSize}px">
+        {#each virtualRows as row (row.key)}
           {@const conv = conversations[row.index]}
           {@const index = row.index}
           {#if conv}

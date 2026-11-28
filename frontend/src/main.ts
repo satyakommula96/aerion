@@ -6,6 +6,7 @@ import { mount } from 'svelte'
 import { IsReady } from '../wailsjs/go/app/App'
 // @ts-ignore - wailsjs path
 import { EventsOn, WindowShow } from '../wailsjs/runtime/runtime'
+import { logger } from './lib/logger'
 
 // Linear bootstrap. Each step waits for the previous to complete; no
 // concurrent retries woven between them. The inline splash markup in
@@ -14,10 +15,28 @@ import { EventsOn, WindowShow } from '../wailsjs/runtime/runtime'
 // show → i18n load → backend ready → app mount).
 async function bootstrap(): Promise<void> {
   await waitForRuntime()
+  forwardUncaughtErrors()
   WindowShow()
   await initI18n()
   await waitForBackendReady()
   mount(App, { target: document.getElementById('app')! })
+}
+
+// forwardUncaughtErrors sends uncaught exceptions and unhandled promise
+// rejections to the backend log. Production builds have no devtools, so
+// without this a frontend crash (e.g. a component that stops rendering)
+// leaves no trace in --log-file.
+function forwardUncaughtErrors(): void {
+  window.addEventListener('error', (e) => {
+    const where = e.filename ? ` at ${e.filename}:${e.lineno}:${e.colno}` : ''
+    const stack = e.error instanceof Error && e.error.stack ? `\n${e.error.stack}` : ''
+    logger.error(`Uncaught error: ${e.message}${where}${stack}`)
+  })
+  window.addEventListener('unhandledrejection', (e) => {
+    const r = e.reason
+    const detail = r instanceof Error ? `${r.message}${r.stack ? `\n${r.stack}` : ''}` : String(r)
+    logger.error(`Unhandled promise rejection: ${detail}`)
+  })
 }
 
 // waitForRuntime resolves when Wails has injected `window.runtime` into the
