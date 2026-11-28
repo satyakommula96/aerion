@@ -638,8 +638,8 @@ func (e *Engine) FetchBodiesInBackground(ctx context.Context, accountID, folderI
 		batchMaxBytes := int64(bodyBatchMaxBytes)
 
 		if totalWithoutBody > 1000 {
-			batchMaxMessages = 25
-			batchMaxBytes = 256 * 1024 // 256KB
+			batchMaxMessages = bodyBatchLargeMaxMessages
+			batchMaxBytes = bodyBatchLargeMaxBytes
 			// Log only once (when we first enter the large mailbox mode)
 			if fetched == 0 && failed == 0 {
 				e.log.Info().
